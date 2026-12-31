@@ -208,20 +208,46 @@ function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&
 
 /* ---------- グラフ基本 ---------- */
 function personMap(persons){ const m = new Map(); persons.forEach(p => m.set(p.id, p)); return m; }
+function makeCtx(persons){
+  const children = new Map();
+  persons.forEach(p => {
+    [p.fatherId, p.motherId].forEach(pid => {
+      if (!pid) return;
+      if (!children.has(pid)) children.set(pid, []);
+      children.get(pid).push(p);
+    });
+  });
+  return { map: personMap(persons), children,
+           ancCache: new Map(), descCache: new Map(), relCache: new Map() };
+}
 function parentsOf(p, map){
   const r = [];
   if (p.fatherId && map.has(p.fatherId)) r.push(map.get(p.fatherId));
   if (p.motherId && map.has(p.motherId)) r.push(map.get(p.motherId));
   return r;
 }
-function childrenOf(id, persons){ return persons.filter(p => p.fatherId === id || p.motherId === id); }
+function childrenOf(id, persons, ctx){
+  if (ctx) return ctx.children.get(id) || [];
+  return persons.filter(p => p.fatherId === id || p.motherId === id);
+}
 function spousesOf(p, map){ return (p.spouseIds || []).filter(id => map.has(id)).map(id => map.get(id)); }
-function siblingsOf(p, persons){
+function siblingsOf(p, persons, ctx){
+  if (ctx){
+    const seen = new Set(), r = [];
+    [p.fatherId, p.motherId].forEach(pid => {
+      if (!pid) return;
+      (ctx.children.get(pid) || []).forEach(q => {
+        if (q.id !== p.id && !seen.has(q.id)){ seen.add(q.id); r.push(q); }
+      });
+    });
+    return r;
+  }
   return persons.filter(q => q.id !== p.id &&
     ((p.fatherId && q.fatherId === p.fatherId) || (p.motherId && q.motherId === p.motherId)));
 }
-function ancestorDist(id, persons){
-  const map = personMap(persons), dist = new Map(), queue = [[id, 0]];
+function ancestorDist(id, persons, ctx){
+  if (ctx && ctx.ancCache.has(id)) return ctx.ancCache.get(id);
+  const map = ctx ? ctx.map : personMap(persons), dist = new Map(), queue = [[id, 0]];
   while (queue.length){
     const [cur, d] = queue.shift();
     const p = map.get(cur); if (!p) continue;
@@ -231,27 +257,45 @@ function ancestorDist(id, persons){
       }
     });
   }
+  if (ctx) ctx.ancCache.set(id, dist);
   return dist;
 }
-function descendantDist(id, persons){
+function descendantDist(id, persons, ctx){
+  if (ctx && ctx.descCache.has(id)) return ctx.descCache.get(id);
   const dist = new Map(), queue = [[id, 0]];
   while (queue.length){
     const [cur, d] = queue.shift();
-    childrenOf(cur, persons).forEach(ch => {
+    childrenOf(cur, persons, ctx).forEach(ch => {
       if (!dist.has(ch.id) || dist.get(ch.id) > d + 1){
         dist.set(ch.id, d + 1); queue.push([ch.id, d + 1]);
       }
     });
   }
+  if (ctx) ctx.descCache.set(id, dist);
   return dist;
 }
 
 /* ---------- 続柄 ---------- */
 function genderWord(p, m, f, u){ return p.gender === "m" ? m : p.gender === "f" ? f : u; }
 function elderOf(a, b){ // a が b より年上なら true, 年下 false, 不明 null
-  if (a.seniority === "elder") return true;
-  if (a.seniority === "younger") return false;
+  // seniority は「誰より年上/下か」(seniorityRef) と一致する場合のみ使う
+  if (a.seniority && a.seniorityRef === b.id) return a.seniority === "elder";
+  if (b.seniority && b.seniorityRef === a.id) return b.seniority === "younger";
   if (a.birth && b.birth && a.birth !== b.birth) return a.birth < b.birth;
+  return null;
+}
+function uncleRefId(personLike, centerId, persons, ctx){
+  // おじ・おばなら中心人物の親、大おじ・大おばなら祖父母が基準
+  ctx = ctx || makeCtx(persons);
+  const c = ctx.map.get(centerId);
+  if (!c) return null;
+  const sharesParent = (x, y) =>
+    (x.fatherId && x.fatherId === y.fatherId) || (x.motherId && x.motherId === y.motherId);
+  const parents = parentsOf(c, ctx.map);
+  for (const par of parents) if (sharesParent(personLike, par)) return par.id;
+  for (const par of parents)
+    for (const g of parentsOf(par, ctx.map))
+      if (sharesParent(personLike, g)) return g.id;
   return null;
 }
 function uncleLabel(p, refParent, great){
@@ -261,9 +305,17 @@ function uncleLabel(p, refParent, great){
   const base = elder ? genderWord(p, "伯父", "伯母", "伯父・伯母") : genderWord(p, "叔父", "叔母", "叔父・叔母");
   return { label: pre + base, kind: great ? "greatUncle" : "uncle" };
 }
-function relationInfo(pid, centerId, persons, depth){
+function relationInfo(pid, centerId, persons, depth, ctx){
   depth = depth || 0;
-  const map = personMap(persons);
+  ctx = ctx || makeCtx(persons);
+  const cacheKey = pid + "|" + centerId + "|" + depth;
+  if (ctx.relCache.has(cacheKey)) return ctx.relCache.get(cacheKey);
+  const result = relationInfoInner(pid, centerId, persons, depth, ctx);
+  ctx.relCache.set(cacheKey, result);
+  return result;
+}
+function relationInfoInner(pid, centerId, persons, depth, ctx){
+  const map = ctx.map;
   const p = map.get(pid), c = map.get(centerId);
   if (!p || !c) return { label: "親戚", kind: "other" };
   if (pid === centerId) return { label: "本人", kind: "self" };
@@ -274,63 +326,63 @@ function relationInfo(pid, centerId, persons, depth){
   if (p.fatherId === centerId || p.motherId === centerId)
     return { label: genderWord(p, "息子", "娘", "子"), kind: "child" };
 
-  const anc = ancestorDist(centerId, persons);
+  const anc = ancestorDist(centerId, persons, ctx);
   if (anc.has(pid)){
     const d = anc.get(pid);
     const table = {2:["祖父","祖母","祖父・祖母"],3:["曽祖父","曽祖母","曽祖父・曽祖母"],4:["高祖父","高祖母","高祖父・高祖母"]};
     if (table[d]) return { label: genderWord(p, ...table[d]), kind: "ancestor" };
     return { label: "祖先", kind: "ancestor" };
   }
-  const desc = descendantDist(centerId, persons);
+  const desc = descendantDist(centerId, persons, ctx);
   if (desc.has(pid)){
     const d = desc.get(pid);
     const table = {2:"孫",3:"曽孫",4:"玄孫"};
     return { label: table[d] || "子孫", kind: "descendant" };
   }
-  if (siblingsOf(c, persons).some(s => s.id === pid)){
+  if (siblingsOf(c, persons, ctx).some(s => s.id === pid)){
     const elder = elderOf(p, c);
     if (elder === null) return { label: "きょうだい", kind: "sibling" };
     return { label: elder ? genderWord(p,"兄","姉","兄・姉") : genderWord(p,"弟","妹","弟・妹"), kind: "sibling" };
   }
   const parents = parentsOf(c, map);
   for (const par of parents){
-    if (siblingsOf(par, persons).some(s => s.id === pid)) return uncleLabel(p, par, false);
+    if (siblingsOf(par, persons, ctx).some(s => s.id === pid)) return uncleLabel(p, par, false);
   }
   const grandparents = [];
   parents.forEach(par => parentsOf(par, map).forEach(g => grandparents.push(g)));
   for (const g of grandparents){
-    if (siblingsOf(g, persons).some(s => s.id === pid)) return uncleLabel(p, g, true);
+    if (siblingsOf(g, persons, ctx).some(s => s.id === pid)) return uncleLabel(p, g, true);
   }
   // いとこ（親のきょうだいの子）
   for (const par of parents){
-    for (const s of siblingsOf(par, persons)){
-      if (childrenOf(s.id, persons).some(ch => ch.id === pid)) return { label: "いとこ", kind: "cousin" };
+    for (const s of siblingsOf(par, persons, ctx)){
+      if (childrenOf(s.id, persons, ctx).some(ch => ch.id === pid)) return { label: "いとこ", kind: "cousin" };
     }
   }
   // 親のいとこ（祖父母のきょうだいの子）
   for (const g of grandparents){
-    for (const s of siblingsOf(g, persons)){
-      if (childrenOf(s.id, persons).some(ch => ch.id === pid)) return { label: "親のいとこ", kind: "parentCousin" };
+    for (const s of siblingsOf(g, persons, ctx)){
+      if (childrenOf(s.id, persons, ctx).some(ch => ch.id === pid)) return { label: "親のいとこ", kind: "parentCousin" };
     }
   }
   // いとこの子
   for (const par of parents){
-    for (const s of siblingsOf(par, persons)){
-      for (const cousin of childrenOf(s.id, persons)){
-        if (childrenOf(cousin.id, persons).some(ch => ch.id === pid)) return { label: "いとこの子", kind: "cousinChild" };
+    for (const s of siblingsOf(par, persons, ctx)){
+      for (const cousin of childrenOf(s.id, persons, ctx)){
+        if (childrenOf(cousin.id, persons, ctx).some(ch => ch.id === pid)) return { label: "いとこの子", kind: "cousinChild" };
       }
     }
   }
   // 甥・姪
-  for (const s of siblingsOf(c, persons)){
-    if (childrenOf(s.id, persons).some(ch => ch.id === pid))
+  for (const s of siblingsOf(c, persons, ctx)){
+    if (childrenOf(s.id, persons, ctx).some(ch => ch.id === pid))
       return { label: genderWord(p, "甥", "姪", "甥・姪"), kind: "nephew" };
   }
   if (depth < 2){
     // 親族の配偶者（例: 叔母の夫、息子の妻、継母）
     for (const s of spousesOf(p, map)){
       if (s.id === centerId) continue;
-      const rel = relationInfo(s.id, centerId, persons, depth + 1);
+      const rel = relationInfo(s.id, centerId, persons, depth + 1, ctx);
       if (rel.kind === "parent" && pid !== c.fatherId && pid !== c.motherId)
         return { label: genderWord(p, "継父", "継母", "継親"), kind: "stepParent" };
       if (rel.kind !== "other" && rel.kind !== "spouse")
@@ -339,40 +391,41 @@ function relationInfo(pid, centerId, persons, depth){
     // 配偶者の親族（例: 妻の父）
     for (const s of spousesOf(c, map)){
       if (s.id === pid) continue;
-      const rel = relationInfo(pid, s.id, persons, depth + 1);
+      const rel = relationInfo(pid, s.id, persons, depth + 1, ctx);
       if (rel.kind !== "other" && rel.kind !== "self")
         return { label: genderWord(s, "夫", "妻", "配偶者") + "の" + rel.label, kind: "spouseRelative" };
     }
   }
   return { label: "親戚", kind: "other" };
 }
-function relationLabel(pid, centerId, persons){ return relationInfo(pid, centerId, persons).label; }
+function relationLabel(pid, centerId, persons, ctx){ return relationInfo(pid, centerId, persons, 0, ctx).label; }
 
 /* ---------- 色分け（父方/母方/配偶者側/子孫/中心） ---------- */
-function classifySides(persons, centerId){
-  const map = personMap(persons);
+function classifySides(persons, centerId, ctx){
+  ctx = ctx || makeCtx(persons);
+  const map = ctx.map;
   const side = new Map();
   const c = map.get(centerId);
   if (!c) return side;
   side.set(centerId, "center");
-  descendantDist(centerId, persons).forEach((d, id) => side.set(id, "descendant"));
-  siblingsOf(c, persons).forEach(s => { if (!side.has(s.id)) side.set(s.id, "neutral"); });
+  descendantDist(centerId, persons, ctx).forEach((d, id) => side.set(id, "descendant"));
+  siblingsOf(c, persons, ctx).forEach(s => { if (!side.has(s.id)) side.set(s.id, "neutral"); });
   // 配偶者側: 配偶者とその血縁
   spousesOf(c, map).forEach(sp => {
     if (!side.has(sp.id)) side.set(sp.id, "spouse");
-    ancestorDist(sp.id, persons).forEach((d, id) => { if (!side.has(id)) side.set(id, "spouse"); });
+    ancestorDist(sp.id, persons, ctx).forEach((d, id) => { if (!side.has(id)) side.set(id, "spouse"); });
     // 配偶者のきょうだい・おじおば等（祖先の子孫）
-    ancestorDist(sp.id, persons).forEach((d, ancId) => {
-      descendantDist(ancId, persons).forEach((dd, id) => { if (!side.has(id)) side.set(id, "spouse"); });
+    ancestorDist(sp.id, persons, ctx).forEach((d, ancId) => {
+      descendantDist(ancId, persons, ctx).forEach((dd, id) => { if (!side.has(id)) side.set(id, "spouse"); });
     });
   });
   // 父方 / 母方: 父（母）の祖先とその子孫
   const markLine = (rootId, name) => {
     if (!rootId || !map.has(rootId)) return;
-    const roots = [rootId, ...ancestorDist(rootId, persons).keys()];
+    const roots = [rootId, ...ancestorDist(rootId, persons, ctx).keys()];
     roots.forEach(id => { if (!side.has(id)) side.set(id, name); });
     roots.forEach(ancId => {
-      descendantDist(ancId, persons).forEach((d, id) => { if (!side.has(id)) side.set(id, name); });
+      descendantDist(ancId, persons, ctx).forEach((d, id) => { if (!side.has(id)) side.set(id, name); });
     });
   };
   markLine(c.fatherId, "paternal");
@@ -403,8 +456,9 @@ const SIDE_STYLE = {
 };
 
 /* ---------- 世代 ---------- */
-function generations(persons, centerId){
-  const map = personMap(persons);
+function generations(persons, centerId, ctx){
+  ctx = ctx || makeCtx(persons);
+  const map = ctx.map;
   const gen = new Map();
   if (!map.has(centerId)) { persons.forEach(p => gen.set(p.id, 0)); return gen; }
   gen.set(centerId, 0);
@@ -415,7 +469,7 @@ function generations(persons, centerId){
     if (p.fatherId) visit(p.fatherId, g - 1);
     if (p.motherId) visit(p.motherId, g - 1);
     (p.spouseIds || []).forEach(sid => visit(sid, g));
-    childrenOf(id, persons).forEach(ch => visit(ch.id, g + 1));
+    childrenOf(id, persons, ctx).forEach(ch => visit(ch.id, g + 1));
   }
   persons.forEach(p => { if (!gen.has(p.id)) gen.set(p.id, 0); });
   return gen;
@@ -430,15 +484,16 @@ function hypotheticalLabel(makeTemp, persons, centerId){
   });
   return labels[0] === labels[1] ? labels[0] : labels[0] + "・" + labels[1];
 }
-function buildDisplay(persons, centerId, showFrames){
-  const map = personMap(persons);
-  const gen = generations(persons, centerId);
-  const side = classifySides(persons, centerId);
+function buildDisplay(persons, centerId, showFrames, ctx){
+  ctx = ctx || makeCtx(persons);
+  const map = ctx.map;
+  const gen = generations(persons, centerId, ctx);
+  const side = classifySides(persons, centerId, ctx);
   const nodes = []; // {id, kind:'person'|'parentFrame'|'childFrame'|'spouseFrame', personId, gen, side, label, frame}
   persons.forEach(p => nodes.push({
     id: "n:" + p.id, kind: "person", personId: p.id,
     gen: gen.get(p.id) || 0, side: side.get(p.id) || "neutral",
-    label: relationLabel(p.id, centerId, persons)
+    label: relationLabel(p.id, centerId, persons, ctx)
   }));
   const frames = [];
   if (showFrames && map.has(centerId)){
@@ -477,15 +532,17 @@ function buildDisplay(persons, centerId, showFrames){
                  existingParentId: existingParent && map.has(existingParent) ? existingParent : null }
       });
     });
-    // 子追加枠: 夫婦ごと／単独の人ごと
+    // 子追加枠: 夫婦ごと（再婚時は相手ごとに別枠）／単独の人ごと
     const seenCouple = new Set();
     persons.forEach(p => {
       const sps = spousesOf(p, map);
       if (sps.length){
-        const key = [p.id, ...sps.map(s => s.id)].sort().join("|");
-        if (seenCouple.has(key)) return;
-        seenCouple.add(key);
-        frames.push(childFrame([p, ...sps], persons, centerId, gen, side));
+        sps.forEach(sp => {
+          const key = [p.id, sp.id].sort().join("|");
+          if (seenCouple.has(key)) return;
+          seenCouple.add(key);
+          frames.push(childFrame([p, sp], persons, centerId, gen, side));
+        });
       } else {
         frames.push(childFrame([p], persons, centerId, gen, side));
       }
@@ -500,7 +557,7 @@ function buildDisplay(persons, centerId, showFrames){
       });
     }
   }
-  return { nodes: nodes.concat(frames), gen, side };
+  return { nodes: nodes.concat(frames), gen, side, ctx };
 }
 function parentSlots(parents){
   // 親リストを父スロット/母スロットに割り当てる（性別優先）
@@ -509,8 +566,11 @@ function parentSlots(parents){
       ? { fatherId: null, motherId: parents[0].id }
       : { fatherId: parents[0].id, motherId: null };
   }
-  const father = parents.find(p => p.gender === "m") || parents[0];
-  const mother = parents.find(p => p !== father) || null;
+  // 女性は母枠を優先し、性別不明の相手が父枠に入るようにする
+  const father = parents.find(p => p.gender === "m") ||
+                 parents.find(p => p.gender !== "f") || parents[0];
+  const mother = parents.find(p => p !== father && p.gender === "f") ||
+                 parents.find(p => p !== father) || null;
   return { fatherId: father.id, motherId: mother ? mother.id : null };
 }
 function childFrame(parents, persons, centerId, gen, side){
@@ -530,8 +590,9 @@ function childFrame(parents, persons, centerId, gen, side){
 
 /* ---------- 配置 ---------- */
 function layout(persons, centerId, showFrames){
-  const map = personMap(persons);
-  const { nodes } = buildDisplay(persons, centerId, showFrames);
+  const ctx = makeCtx(persons);
+  const map = ctx.map;
+  const { nodes } = buildDisplay(persons, centerId, showFrames, ctx);
   const nodeById = new Map(nodes.map(n => [n.id, n]));
   const personNode = id => nodeById.get("n:" + id);
 
@@ -544,15 +605,17 @@ function layout(persons, centerId, showFrames){
     units.push(u); return u;
   };
   const paired = new Set();
-  // 夫婦ペア（父を左に）
-  persons.forEach(p => {
+  // 夫婦ユニット（父を左に。再婚時は配偶者の多い人を中央に全配偶者を並べる）
+  [...persons].sort((a, b) => (b.spouseIds || []).length - (a.spouseIds || []).length)
+  .forEach(p => {
     if (paired.has(p.id)) return;
     const sps = spousesOf(p, map).filter(s => !paired.has(s.id));
     if (sps.length){
-      const pair = [p, sps[0]].sort((a, b) =>
-        (a.gender === "m" ? 0 : 1) - (b.gender === "m" ? 0 : 1));
-      makeUnit(pair.map(x => personNode(x.id)));
-      pair.forEach(x => paired.add(x.id));
+      const row = sps.length === 1
+        ? [p, sps[0]].sort((a, b) => (a.gender === "m" ? 0 : 1) - (b.gender === "m" ? 0 : 1))
+        : [sps[0], p, ...sps.slice(1)];
+      makeUnit(row.map(x => personNode(x.id)));
+      row.forEach(x => paired.add(x.id));
     }
   });
   // 親枠＋既存の親
@@ -578,8 +641,10 @@ function layout(persons, centerId, showFrames){
     if (!groups.has(key)) groups.set(key, { parentNodes, childNodes: [] });
     groups.get(key).childNodes.push(childNode);
   };
-  const parentFrameFor = (p) => nodes.find(n => n.kind === "parentFrame" &&
-    n.frame.childIds.includes(p.id));
+  const parentFrameByChild = new Map();
+  nodes.filter(n => n.kind === "parentFrame").forEach(n =>
+    n.frame.childIds.forEach(cid => parentFrameByChild.set(cid, n)));
+  const parentFrameFor = (p) => parentFrameByChild.get(p.id);
   persons.forEach(p => {
     const pns = [];
     if (p.fatherId && personNode(p.fatherId)) pns.push(personNode(p.fatherId));
@@ -656,7 +721,7 @@ function layout(persons, centerId, showFrames){
   });
   if (!nodes.length){ minX = 0; maxX = 0; }
   nodes.forEach(n => { n.x -= minX; n.cx -= minX; });
-  return { nodes, units, groups: [...groups.values()],
+  return { nodes, units, groups: [...groups.values()], ctx,
            bounds: { minX: 0, maxX: maxX - minX, minY: 0, maxY } };
 }
 
@@ -668,7 +733,11 @@ function familyLines(groups, includeFrames){
     parentNodes: g.parentNodes.filter(n => includeFrames || n.kind === "person"),
     childNodes: g.childNodes.filter(n => includeFrames || n.kind === "person")
   })).filter(g => g.parentNodes.length && g.childNodes.length);
-  // 同じ世代の家族でバスの高さをずらして重なりを避ける
+  const span = g => {
+    const xs = g.childNodes.map(n => n.cx).concat(g.parentNodes.map(n => n.cx));
+    return [Math.min(...xs), Math.max(...xs)];
+  };
+  // 同じ世代の家族は横幅の重なりを見てレーン（高さ）を割り当てる
   const byChildGen = new Map();
   usable.forEach(g => {
     const cg = g.childNodes[0].gen;
@@ -676,20 +745,39 @@ function familyLines(groups, includeFrames){
     byChildGen.get(cg).push(g);
   });
   byChildGen.forEach(list => {
-    list.sort((a, b) => Math.min(...a.childNodes.map(n => n.cx)) - Math.min(...b.childNodes.map(n => n.cx)));
-    list.forEach((g, idx) => {
+    list.sort((a, b) => span(a)[0] - span(b)[0]);
+    const laneEnds = [];
+    list.forEach(g => {
+      const [lo, hi] = span(g);
+      let lane = laneEnds.findIndex(end => end + 8 < lo);
+      if (lane < 0){ lane = laneEnds.length; laneEnds.push(hi); }
+      else laneEnds[lane] = hi;
       const parents = [...g.parentNodes].sort((a, b) => a.cx - b.cx);
-      const anchorX = parents.reduce((s, n) => s + n.cx, 0) / parents.length;
-      const anchorY = parents.length > 1 ? parents[0].cy : parents[0].y + CARD_H;
       const childTop = Math.min(...g.childNodes.map(n => n.y));
-      const busY = childTop - 24 - (idx % 2) * 12;
+      const busY = childTop - 14 - Math.min(lane, 4) * 9;
       const children = [...g.childNodes].sort((a, b) => a.cx - b.cx);
-      let d = "M" + anchorX + " " + anchorY + " V" + busY;
-      const dots = [[anchorX, busY]];
-      if (children.length > 1 || children[0].cx !== anchorX){
-        const xs = children.map(n => n.cx).concat([anchorX]);
-        d += " M" + Math.min(...xs) + " " + busY + " H" + Math.max(...xs);
+      const adjacent = parents.length === 2 &&
+        parents[1].x - (parents[0].x + CARD_W) <= COUPLE_GAP + 6 &&
+        parents[0].y === parents[1].y;
+      let d = "";
+      const dots = [];
+      const busXs = children.map(n => n.cx);
+      if (parents.length === 1){
+        d += "M" + parents[0].cx + " " + (parents[0].y + CARD_H) + " V" + busY;
+        busXs.push(parents[0].cx); dots.push([parents[0].cx, busY]);
+      } else if (adjacent){
+        const anchorX = (parents[0].cx + parents[1].cx) / 2;
+        d += "M" + anchorX + " " + parents[0].cy + " V" + busY;
+        busXs.push(anchorX); dots.push([anchorX, busY]);
+      } else {
+        // 両親が隣り合わない場合は各親から下ろしてバスで結ぶ
+        parents.forEach(par => {
+          d += " M" + par.cx + " " + (par.y + CARD_H) + " V" + busY;
+          busXs.push(par.cx); dots.push([par.cx, busY]);
+        });
       }
+      if (Math.max(...busXs) > Math.min(...busXs))
+        d += " M" + Math.min(...busXs) + " " + busY + " H" + Math.max(...busXs);
       children.forEach(ch => {
         d += " M" + ch.cx + " " + busY + " V" + ch.y;
         dots.push([ch.cx, busY]);
@@ -702,30 +790,102 @@ function familyLines(groups, includeFrames){
 function spouseLines(units, includeFrames){
   const lines = [];
   units.forEach(u => {
-    if (u.nodes.length < 2) return;
-    const [a, b] = u.nodes;
-    if (!includeFrames && (a.kind !== "person" || b.kind !== "person")) return;
-    lines.push({ d: "M" + (a.x + CARD_W) + " " + a.cy + " H" + b.x, dots: [] });
+    for (let i = 0; i + 1 < u.nodes.length; i++){
+      const a = u.nodes[i], b = u.nodes[i + 1];
+      if (!includeFrames && (a.kind !== "person" || b.kind !== "person")) continue;
+      lines.push({ d: "M" + (a.x + CARD_W) + " " + a.cy + " H" + b.x, dots: [] });
+    }
   });
   return lines;
 }
 
 /* ---------- 保存 ---------- */
+function normalizePerson(p){
+  const base = { id: "", name: "", gender: "", birth: null, death: null, memo: "",
+                 fatherId: null, motherId: null, spouseIds: [], seniority: "", seniorityRef: null };
+  if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.id) return null;
+  const r = Object.assign(base, p);
+  r.name = typeof r.name === "string" ? r.name : "";
+  r.gender = ["m", "f"].includes(r.gender) ? r.gender : "";
+  r.birth = Number.isFinite(r.birth) ? r.birth : null;
+  r.death = Number.isFinite(r.death) ? r.death : null;
+  r.memo = typeof r.memo === "string" ? r.memo : "";
+  r.fatherId = typeof r.fatherId === "string" ? r.fatherId : null;
+  r.motherId = typeof r.motherId === "string" ? r.motherId : null;
+  r.spouseIds = Array.isArray(r.spouseIds)
+    ? [...new Set(r.spouseIds.filter(id => typeof id === "string" && id !== r.id))] : [];
+  r.seniority = ["elder", "younger"].includes(r.seniority) ? r.seniority : "";
+  r.seniorityRef = typeof r.seniorityRef === "string" ? r.seniorityRef : null;
+  return r;
+}
+function normalizeState(data){
+  if (!data || !Array.isArray(data.persons)) throw new Error("invalid data");
+  const seen = new Set(), persons = [];
+  data.persons.forEach(raw => {
+    const person = normalizePerson(raw);
+    if (person && !seen.has(person.id)){ seen.add(person.id); persons.push(person); }
+  });
+  persons.forEach(person => {
+    if (person.fatherId && !seen.has(person.fatherId)) person.fatherId = null;
+    if (person.motherId && !seen.has(person.motherId)) person.motherId = null;
+    person.spouseIds = person.spouseIds.filter(id => seen.has(id));
+    if (person.seniorityRef && !seen.has(person.seniorityRef)) person.seniorityRef = null;
+  });
+  const centerId = seen.has(data.centerId) ? data.centerId
+    : (persons.length ? persons[0].id : null);
+  // 移行: seniorityRef のない既存データは中心人物から基準を推定する
+  if (centerId){
+    const ctx = makeCtx(persons);
+    persons.forEach(person => {
+      if (person.seniority && !person.seniorityRef)
+        person.seniorityRef = uncleRefId(person, centerId, persons, ctx);
+    });
+  }
+  return { persons, centerId, showFrames: data.showFrames !== false };
+}
 function save(){
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); return true; }
+  catch (e) { toast("保存できませんでした"); return false; }
 }
 function load(){
+  let raw = null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw){
-      const data = JSON.parse(raw);
-      if (Array.isArray(data.persons)) state = { persons: data.persons, centerId: data.centerId || null, showFrames: data.showFrames !== false };
-    }
-  } catch (e) {}
+    raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) state = normalizeState(JSON.parse(raw));
+  } catch (e) {
+    // 破損データを上書きで失わないよう別キーに退避してから開始する
+    try { if (raw) localStorage.setItem(STORAGE_KEY + ":broken", raw); } catch (e2) {}
+    state = { persons: [], centerId: null, showFrames: true };
+    setTimeout(() => toast("保存データを読み込めなかったため退避しました"), 0);
+  }
 }
 
 /* ---------- 描画 ---------- */
 const $ = id => document.getElementById(id);
+function textWidth(text, fontSize){
+  let w = 0;
+  for (const ch of String(text)) w += ch.codePointAt(0) > 255 ? fontSize : fontSize * 0.55;
+  return w;
+}
+function displayText(text, maxW, baseSize, minSize){
+  // 長い名前・続柄は文字を縮小し、それでも収まらなければ省略する
+  let size = baseSize;
+  while (size > minSize && textWidth(text, size) > maxW) size -= 1;
+  let t = String(text);
+  while (t.length > 1 && textWidth(t, size) > maxW) t = t.slice(0, -1);
+  if (t !== String(text)) t = t.slice(0, Math.max(1, t.length - 1)) + "…";
+  return { text: t, fontSize: size };
+}
+function cardModel(node, map){
+  const p = map.get(node.personId);
+  const st = SIDE_STYLE[node.side] || SIDE_STYLE.neutral;
+  const name = p && p.name && p.name.trim() ? p.name : "名前不明";
+  const chip = displayText(node.label, CARD_W - 24, 11, 8);
+  const chipW = Math.min(CARD_W - 8, Math.max(30, textWidth(chip.text, chip.fontSize) + 16));
+  const nm = displayText(name, CARD_W - 14, 16, 11);
+  return { st, label: chip.text, chipFont: chip.fontSize, chipW,
+           name: nm.text, nameFont: nm.fontSize };
+}
 function applyView(){
   $("viewport").setAttribute("transform",
     "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
@@ -739,7 +899,7 @@ function render(){
   if (!hasCenter){ vp.innerHTML = ""; layoutCache = null; updateBar(); return; }
   layoutCache = layout(state.persons, state.centerId, state.showFrames);
   const { nodes, units, groups } = layoutCache;
-  const map = personMap(state.persons);
+  const map = layoutCache.ctx.map;
   let html = "";
   familyLines(groups, true).concat(spouseLines(units, true)).forEach(l => {
     html += '<path d="' + l.d + '" fill="none" stroke="#8a7f6d" stroke-width="1.6"/>';
@@ -748,22 +908,21 @@ function render(){
   nodes.forEach(n => {
     const st = SIDE_STYLE[n.side] || SIDE_STYLE.neutral;
     if (n.kind === "person"){
-      const p = map.get(n.personId);
-      const name = p.name && p.name.trim() ? p.name : "名前不明";
-      const chipW = Math.max(30, n.label.length * 12 + 16);
+      const cm = cardModel(n, map);
       const sel = n.personId === selectedId;
       html += '<g class="node" data-person="' + n.personId + '">' +
         '<rect x="' + n.x + '" y="' + n.y + '" width="' + CARD_W + '" height="' + CARD_H +
-          '" rx="12" fill="' + st.card + '" stroke="' + st.border + '" stroke-width="' + (sel ? 3 : 1.6) + '"/>' +
-        '<rect x="' + (n.cx - chipW / 2) + '" y="' + (n.y + 7) + '" width="' + chipW + '" height="18" rx="9" fill="' + st.chip + '"/>' +
-        '<text class="chipText" x="' + n.cx + '" y="' + (n.y + 20) + '" text-anchor="middle">' + esc(n.label) + '</text>' +
-        '<text class="cardName" x="' + n.cx + '" y="' + (n.y + 50) + '" text-anchor="middle">' + esc(name) + '</text>' +
+          '" rx="12" fill="' + cm.st.card + '" stroke="' + cm.st.border + '" stroke-width="' + (sel ? 3 : 1.6) + '"/>' +
+        '<rect x="' + (n.cx - cm.chipW / 2) + '" y="' + (n.y + 7) + '" width="' + cm.chipW + '" height="18" rx="9" fill="' + cm.st.chip + '"/>' +
+        '<text class="chipText" font-size="' + cm.chipFont + '" x="' + n.cx + '" y="' + (n.y + 20) + '" text-anchor="middle">' + esc(cm.label) + '</text>' +
+        '<text class="cardName" font-size="' + cm.nameFont + '" x="' + n.cx + '" y="' + (n.y + 50) + '" text-anchor="middle">' + esc(cm.name) + '</text>' +
         '</g>';
     } else {
+      const fl = displayText(n.label, CARD_W - 12, 14, 9);
       html += '<g class="node" data-frame="' + esc(n.id) + '">' +
         '<rect x="' + n.x + '" y="' + n.y + '" width="' + CARD_W + '" height="' + CARD_H +
           '" rx="12" fill="rgba(255,255,255,.55)" stroke="' + st.border + '" stroke-width="1.4" stroke-dasharray="5 4"/>' +
-        '<text class="frameLabel" x="' + n.cx + '" y="' + (n.y + 30) + '" text-anchor="middle" fill="' + st.chip + '">' + esc(n.label) + '</text>' +
+        '<text class="frameLabel" font-size="' + fl.fontSize + '" x="' + n.cx + '" y="' + (n.y + 30) + '" text-anchor="middle" fill="' + st.chip + '">' + esc(fl.text) + '</text>' +
         '<text class="frameSub" x="' + n.cx + '" y="' + (n.y + 47) + '" text-anchor="middle">タップして追加</text>' +
         '</g>';
     }
@@ -783,14 +942,23 @@ function fitView(){
   view.y = Math.max(16, (stage.height - h * k) / 2) - b.minY * k;
   applyView();
 }
+function updateSelection(){
+  // 選択変更だけなら配置を再計算せず枠線と下部バーだけ更新する
+  document.querySelectorAll(".node[data-person]").forEach(g => {
+    const rect = g.querySelector("rect");
+    if (rect) rect.setAttribute("stroke-width", g.dataset.person === selectedId ? 3 : 1.6);
+  });
+  updateBar();
+}
 function updateBar(){
   const bar = $("bottomBar");
   const p = state.persons.find(x => x.id === selectedId);
   if (!p){ bar.style.display = "none"; return; }
   bar.style.display = "block";
   $("barName").textContent = p.name && p.name.trim() ? p.name : "名前不明";
-  const rel = relationLabel(p.id, state.centerId, state.persons);
-  const side = classifySides(state.persons, state.centerId).get(p.id) || "neutral";
+  const node = layoutCache && layoutCache.nodes.find(n => n.personId === p.id);
+  const rel = node ? node.label : relationLabel(p.id, state.centerId, state.persons);
+  const side = node ? node.side : "neutral";
   const relEl = $("barRel");
   relEl.textContent = rel;
   relEl.style.background = (SIDE_STYLE[side] || SIDE_STYLE.neutral).chip;
@@ -808,6 +976,8 @@ let formGender = "";
 let formSeniority = "";
 let formParentSlot = "father"; // 父/母チップ
 let formUncleChoice = "";      // 伯父/叔父/伯母/叔母 など
+let formSeniorityRef = null;   // seniority の基準の人のID
+let formPartnerId = null;      // 子を追加: 相手（配偶者）のID、null は相手なし
 
 function uncleChoicesFor(kind){
   if (kind === "uncle") return ["伯父", "叔父", "伯母", "叔母"];
@@ -820,9 +990,23 @@ function applyUncleChoice(choice){
   formGender = /父$/.test(choice) ? "m" : "f";
   formSeniority = choice.includes("伯") ? "elder" : "younger";
 }
+function effectiveParentIds(ctx){
+  if (ctx && ctx.mode === "addChild" && ctx.baseParentId)
+    return formPartnerId ? [ctx.baseParentId, formPartnerId] : [ctx.baseParentId];
+  return ctx ? ctx.parentIds : [];
+}
 function renderFormChips(){
   const area = $("formChips");
   let html = "";
+  if (formCtx && formCtx.mode === "addChild" && formCtx.partnerChoices &&
+      formCtx.partnerChoices.length > 1){
+    html += '<label>相手</label><div class="chips">' +
+      formCtx.partnerChoices.map(pc =>
+        '<button type="button" class="chip' + (formPartnerId === pc.id ? " on" : "") +
+        '" data-partner="' + pc.id + '">' + esc(pc.name) + '</button>').join("") +
+      '<button type="button" class="chip' + (!formPartnerId ? " on" : "") +
+      '" data-partner="">相手なし</button></div>';
+  }
   if (formCtx && formCtx.mode === "addParent"){
     html += '<label>続柄</label><div class="chips">' +
       '<button type="button" class="chip' + (formParentSlot === "father" ? " on" : "") + '" data-slot="father"' +
@@ -837,6 +1021,19 @@ function renderFormChips(){
     ).join("") + '</div>';
   }
   area.innerHTML = html;
+  area.querySelectorAll("[data-partner]").forEach(btn => btn.addEventListener("click", () => {
+    formPartnerId = btn.dataset.partner || null;
+    // 相手が変わると子の続柄（おじ・おば判定）が変わりうるので再判定
+    const map = personMap(state.persons);
+    const slots = parentSlots(effectiveParentIds(formCtx).map(id => map.get(id)).filter(Boolean));
+    const temp = { id: "__temp", name: "", gender: "", spouseIds: [],
+      fatherId: slots.fatherId, motherId: slots.motherId };
+    const kind = relationInfo("__temp", state.centerId, [...state.persons, temp]).kind;
+    formCtx.uncleKind = (kind === "uncle" || kind === "greatUncle") ? kind : null;
+    formCtx.seniorityRef = uncleRefId(temp, state.centerId, state.persons);
+    formSeniorityRef = formCtx.seniorityRef;
+    renderFormChips();
+  }));
   area.querySelectorAll("[data-slot]").forEach(btn => btn.addEventListener("click", () => {
     formParentSlot = btn.dataset.slot;
     formGender = formParentSlot === "father" ? "m" : "f";
@@ -855,6 +1052,8 @@ function openForm(ctx){
   formCtx = ctx;
   formGender = ctx.gender || "";
   formSeniority = ctx.seniority || "";
+  formSeniorityRef = ctx.seniorityRef || null;
+  formPartnerId = ctx.partnerId || null;
   formUncleChoice = ctx.uncleChoice || "";
   if (formUncleChoice) applyUncleChoice(formUncleChoice);
   formParentSlot = ctx.missingFather ? "father" : "mother";
@@ -876,7 +1075,8 @@ function closeForm(){ $("formOverlay").classList.remove("open"); formCtx = null;
 
 function newPerson(fields){
   return Object.assign({ id: uid(), name: "", gender: "", birth: null, death: null,
-    memo: "", fatherId: null, motherId: null, spouseIds: [], seniority: "" }, fields);
+    memo: "", fatherId: null, motherId: null, spouseIds: [], seniority: "",
+    seniorityRef: null }, fields);
 }
 function linkSpouses(aId, bId){
   const map = personMap(state.persons);
@@ -894,9 +1094,11 @@ function saveForm(){
   const ctx = formCtx;
   if (ctx.mode === "edit"){
     const p = state.persons.find(x => x.id === ctx.personId);
-    if (p) Object.assign(p, { name, gender: formGender, birth, death, memo, seniority: formSeniority });
+    if (p) Object.assign(p, { name, gender: formGender, birth, death, memo,
+      seniority: formSeniority, seniorityRef: formSeniority ? formSeniorityRef : null });
   } else {
-    const p = newPerson({ name, gender: formGender, birth, death, memo, seniority: formSeniority });
+    const p = newPerson({ name, gender: formGender, birth, death, memo,
+      seniority: formSeniority, seniorityRef: formSeniority ? formSeniorityRef : null });
     state.persons.push(p);
     const map = personMap(state.persons);
     if (ctx.mode === "addParent"){
@@ -908,22 +1110,31 @@ function saveForm(){
         if (otherId) linkSpouses(p.id, otherId);
       });
     } else if (ctx.mode === "addChild"){
-      const parents = ctx.parentIds.map(id => map.get(id)).filter(Boolean);
-      const father = parents.find(x => x.gender === "m") || parents[0];
-      const mother = parents.find(x => x !== father) || null;
-      if (parents.length === 1){
-        if (parents[0].gender === "f") p.motherId = parents[0].id; else p.fatherId = parents[0].id;
-      } else {
-        p.fatherId = father ? father.id : null;
-        p.motherId = mother ? mother.id : null;
-      }
+      const parents = effectiveParentIds(ctx).map(id => map.get(id)).filter(Boolean);
+      const slots = parentSlots(parents);
+      p.fatherId = slots.fatherId;
+      p.motherId = slots.motherId;
     } else if (ctx.mode === "addSpouse"){
       linkSpouses(p.id, ctx.personId);
     }
     selectedId = p.id;
   }
-  save(); closeForm(); render();
-  toast("登録しました");
+  const saved = save();
+  closeForm(); render();
+  if (saved) toast("登録しました");
+}
+function deleteConfirmText(id){
+  const map = personMap(state.persons);
+  const p = map.get(id);
+  const name = p && p.name && p.name.trim() ? p.name : "名前不明";
+  const warnings = [];
+  if (state.centerId === id) warnings.push("中心の人です。削除すると別の人が中心になります。");
+  const children = childrenOf(id, state.persons);
+  if (children.length) warnings.push("子" + children.length + "人とのつながりが切れます。");
+  const sps = p ? spousesOf(p, map) : [];
+  if (sps.length) warnings.push("配偶者とのつながりが切れます。");
+  return "「" + name + "」を削除しますか？" +
+    (warnings.length ? "\n" + warnings.join("\n") : "");
 }
 function deletePerson(id){
   state.persons = state.persons.filter(p => p.id !== id);
@@ -937,7 +1148,26 @@ function deletePerson(id){
 }
 
 /* 追加フォームを開く（枠・下部バー共通） */
+function expandParentChildIds(childIds){
+  // 片親が同じきょうだいにも同じ親追加を反映し、枠からの追加と結果を統一する
+  const map = personMap(state.persons);
+  const ids = new Set(childIds);
+  childIds.forEach(cid => {
+    const child = map.get(cid);
+    if (!child) return;
+    state.persons.forEach(q => {
+      if (q.id === cid) return;
+      const shareMotherMissingFather = child.motherId && q.motherId === child.motherId &&
+        !child.fatherId && !q.fatherId;
+      const shareFatherMissingMother = child.fatherId && q.fatherId === child.fatherId &&
+        !child.motherId && !q.motherId;
+      if (shareMotherMissingFather || shareFatherMissingMother) ids.add(q.id);
+    });
+  });
+  return [...ids];
+}
 function openAddParent(childIds){
+  childIds = expandParentChildIds(childIds);
   const map = personMap(state.persons);
   const children = childIds.map(id => map.get(id)).filter(Boolean);
   if (!children.length) return;
@@ -946,14 +1176,29 @@ function openAddParent(childIds){
   if (!missingFather && !missingMother){ toast("親は登録済みです"); return; }
   openForm({ mode: "addParent", title: "親を追加", childIds, missingFather, missingMother });
 }
-function openAddChild(parentIds){
+function openAddChild(parentIds, baseParentId){
   // 追加される子がおじ・おばに当たる場合は伯父/叔父チップを出す
   const map = personMap(state.persons);
   const slots = parentSlots(parentIds.map(id => map.get(id)).filter(Boolean));
   const temp = { id: "__temp", name: "", gender: "", spouseIds: [],
     fatherId: slots.fatherId, motherId: slots.motherId };
   const kind = relationInfo("__temp", state.centerId, [...state.persons, temp]).kind;
+  let partnerChoices = null, partnerId = null;
+  if (baseParentId){
+    const base = map.get(baseParentId);
+    const sps = base ? spousesOf(base, map) : [];
+    if (sps.length > 1){
+      // 配偶者が複数いる場合は相手を選ばせる（母/父の取り違え防止）
+      partnerChoices = sps.map(sp => ({
+        id: sp.id, name: sp.name && sp.name.trim() ? sp.name : "名前不明" }));
+      partnerId = sps[0].id;
+    } else if (sps.length === 1){
+      partnerId = sps[0].id;
+    }
+  }
   openForm({ mode: "addChild", title: "子を追加", parentIds,
+             baseParentId: baseParentId || null, partnerChoices, partnerId,
+             seniorityRef: uncleRefId(temp, state.centerId, state.persons),
              uncleKind: (kind === "uncle" || kind === "greatUncle") ? kind : null });
 }
 function openAddSpouse(personId){
@@ -971,6 +1216,7 @@ function openEdit(personId){
   }
   openForm({ mode: "edit", title: "編集", personId, name: p.name, gender: p.gender,
              birth: p.birth, death: p.death, memo: p.memo, seniority: p.seniority || "",
+             seniorityRef: p.seniorityRef || uncleRefId(p, state.centerId, state.persons),
              uncleKind: (info.kind === "uncle" || info.kind === "greatUncle") ? info.kind : null,
              uncleChoice });
 }
@@ -995,14 +1241,18 @@ function savePng(){
   const lay = layout(state.persons, state.centerId, false);
   const personNodes = lay.nodes.filter(n => n.kind === "person");
   if (!personNodes.length) return;
-  const pad = 48, titleH = 56, scale = 2;
+  const pad = 48, titleH = 56;
   const minX = Math.min(...personNodes.map(n => n.x));
   const maxX = Math.max(...personNodes.map(n => n.x + CARD_W));
   const maxY = Math.max(...personNodes.map(n => n.y + CARD_H));
   const W = (maxX - minX) + pad * 2, H = maxY + pad * 2 + titleH;
+  // iOS等のcanvas上限を超えないようscaleを制限する
+  const scale = Math.min(2, Math.sqrt(16e6 / (W * H)));
   const canvas = document.createElement("canvas");
-  canvas.width = W * scale; canvas.height = H * scale;
+  canvas.width = Math.max(1, Math.round(W * scale));
+  canvas.height = Math.max(1, Math.round(H * scale));
   const ctx = canvas.getContext("2d");
+  if (!ctx){ toast("画像を作れませんでした"); return; }
   ctx.scale(scale, scale);
   ctx.fillStyle = "#faf6ee"; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = "#33302a";
@@ -1016,63 +1266,97 @@ function savePng(){
     ctx.stroke(new Path2D(l.d));
     l.dots.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill(); });
   });
-  const map = personMap(state.persons);
   personNodes.forEach(n => {
-    const p = map.get(n.personId);
-    const st = SIDE_STYLE[n.side] || SIDE_STYLE.neutral;
+    const cm = cardModel(n, lay.ctx.map);
     roundRect(ctx, n.x, n.y, CARD_W, CARD_H, 12);
-    ctx.fillStyle = st.card; ctx.fill();
-    ctx.strokeStyle = st.border; ctx.lineWidth = 1.6; ctx.stroke();
-    const chipW = Math.max(30, n.label.length * 12 + 16);
-    roundRect(ctx, n.cx - chipW / 2, n.y + 7, chipW, 18, 9);
-    ctx.fillStyle = st.chip; ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.font = "bold 11px 'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif";
+    ctx.fillStyle = cm.st.card; ctx.fill();
+    ctx.strokeStyle = cm.st.border; ctx.lineWidth = 1.6; ctx.stroke();
+    roundRect(ctx, n.cx - cm.chipW / 2, n.y + 7, cm.chipW, 18, 9);
+    ctx.fillStyle = cm.st.chip; ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold " + cm.chipFont + "px 'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(n.label, n.cx, n.y + 16.5);
+    ctx.fillText(cm.label, n.cx, n.y + 16.5);
     ctx.fillStyle = "#33302a";
-    ctx.font = "16px 'Hiragino Mincho ProN','Yu Mincho',serif";
-    ctx.fillText(p.name && p.name.trim() ? p.name : "名前不明", n.cx, n.y + 45);
+    ctx.font = cm.nameFont + "px 'Hiragino Mincho ProN','Yu Mincho',serif";
+    ctx.fillText(cm.name, n.cx, n.y + 45);
   });
   ctx.restore();
-  const a = document.createElement("a");
-  a.download = "家系図.png";
-  a.href = canvas.toDataURL("image/png");
-  a.click();
-  toast("PNG画像を保存しました（空き枠は含まれません）");
+  canvas.toBlob(async blob => {
+    if (!blob){ toast("画像を作れませんでした"); return; }
+    const file = new File([blob], "家系図.png", { type: "image/png" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })){
+      try {
+        await navigator.share({ files: [file] });
+        toast("PNG画像を保存しました（空き枠は含まれません）");
+        return;
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        // 共有に失敗したらダウンロードにフォールバック
+      }
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    toast("PNG画像を保存しました（空き枠は含まれません）");
+  }, "image/png");
 }
 
 /* ---------- 一覧 ---------- */
 function openList(){
-  const side = classifySides(state.persons, state.centerId);
-  const gen = generations(state.persons, state.centerId);
+  const ctx = makeCtx(state.persons);
+  const side = classifySides(state.persons, state.centerId, ctx);
+  const gen = generations(state.persons, state.centerId, ctx);
   const items = [...state.persons].sort((a, b) => (gen.get(a.id) || 0) - (gen.get(b.id) || 0));
   $("listItems").innerHTML = items.length ? items.map(p => {
     const st = SIDE_STYLE[side.get(p.id) || "neutral"];
     return '<div class="item"><span class="nm">' + esc(p.name && p.name.trim() ? p.name : "名前不明") +
       '</span><span class="rel" style="background:' + st.chip + '">' +
-      esc(relationLabel(p.id, state.centerId, state.persons)) + '</span></div>';
+      esc(relationLabel(p.id, state.centerId, state.persons, ctx)) + '</span></div>';
   }).join("") : '<div class="hint">まだ登録がありません</div>';
   $("listOverlay").classList.add("open");
 }
 
 /* ---------- 操作（ドラッグ・ピンチ・タップ） ---------- */
+function zoomAt(mx, my, k2){
+  k2 = Math.min(3, Math.max(0.15, k2));
+  view.x = mx - (mx - view.x) * (k2 / view.k);
+  view.y = my - (my - view.y) * (k2 / view.k);
+  view.k = k2;
+  applyView();
+}
 function initInteractions(){
   const stage = $("stage");
   const pointers = new Map();
   let dragMoved = false, lastPinchDist = 0, lastMid = null;
+  let start = null, downNode = null;
   stage.addEventListener("pointerdown", e => {
+    if (e.target.closest && e.target.closest("#empty")) return;
+    if (!pointers.size){
+      start = { x: e.clientX, y: e.clientY };
+      dragMoved = false;
+      // setPointerCapture 後は pointerup の target が stage になるため対象を覚えておく
+      downNode = e.target.closest ? e.target.closest(".node") : null;
+    } else {
+      dragMoved = true; // 2本指はタップ扱いにしない
+    }
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    dragMoved = false; lastPinchDist = 0; lastMid = null;
+    lastPinchDist = 0; lastMid = null;
   });
   stage.addEventListener("pointermove", e => {
     if (!pointers.has(e.pointerId)) return;
     const prev = pointers.get(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1){
-      const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
-      if (Math.abs(dx) + Math.abs(dy) > 2) dragMoved = true;
-      if (dragMoved){ view.x += dx; view.y += dy; applyView(); }
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) dragMoved = true;
+      if (dragMoved){
+        view.x += e.clientX - prev.x;
+        view.y += e.clientY - prev.y;
+        applyView();
+      }
     } else if (pointers.size === 2){
       dragMoved = true;
       const pts = [...pointers.values()];
@@ -1080,43 +1364,37 @@ function initInteractions(){
       const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
       const rect = stage.getBoundingClientRect();
       if (lastPinchDist > 0 && dist > 0){
-        const k2 = Math.min(3, Math.max(0.15, view.k * dist / lastPinchDist));
-        const mx = mid.x - rect.left, my = mid.y - rect.top;
-        view.x = mx - (mx - view.x) * (k2 / view.k);
-        view.y = my - (my - view.y) * (k2 / view.k);
-        view.k = k2;
-        if (lastMid){ view.x += mid.x - lastMid.x; view.y += mid.y - lastMid.y; }
-        applyView();
+        zoomAt(mid.x - rect.left, mid.y - rect.top, view.k * dist / lastPinchDist);
+        if (lastMid){ view.x += mid.x - lastMid.x; view.y += mid.y - lastMid.y; applyView(); }
       }
       lastPinchDist = dist; lastMid = mid;
     }
   });
   const endPointer = e => {
-    const wasTap = pointers.size === 1 && !dragMoved;
     pointers.delete(e.pointerId);
-    if (pointers.size < 2){ lastPinchDist = 0; lastMid = null; }
-    if (wasTap){
-      const g = e.target.closest ? e.target.closest(".node") : null;
-      if (g && g.dataset.person){
-        selectedId = g.dataset.person; render();
-      } else if (g && g.dataset.frame && layoutCache){
-        const node = layoutCache.nodes.find(n => n.id === g.dataset.frame);
-        if (node) onFrameTap(node.frame);
-      } else {
-        selectedId = null; render();
-      }
-    }
+    lastPinchDist = 0; lastMid = null;
   };
   stage.addEventListener("pointerup", endPointer);
-  stage.addEventListener("pointercancel", e => { pointers.delete(e.pointerId); });
+  stage.addEventListener("pointercancel", e => { dragMoved = true; endPointer(e); });
+  // フォームを開く処理は click で行う（pointerup で開くと直後の click で閉じてしまう）
+  stage.addEventListener("click", e => {
+    if (dragMoved) return;
+    if (e.target.closest && e.target.closest("#empty")) return;
+    const g = downNode; downNode = null;
+    if (g && g.dataset.person){
+      selectedId = g.dataset.person; updateSelection();
+    } else if (g && g.dataset.frame && layoutCache){
+      const node = layoutCache.nodes.find(n => n.id === g.dataset.frame);
+      if (node) onFrameTap(node.frame);
+    } else {
+      selectedId = null; updateSelection();
+    }
+  });
   stage.addEventListener("wheel", e => {
     e.preventDefault();
     const rect = stage.getBoundingClientRect();
-    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    const k2 = Math.min(3, Math.max(0.15, view.k * Math.exp(-e.deltaY * 0.0015)));
-    view.x = mx - (mx - view.x) * (k2 / view.k);
-    view.y = my - (my - view.y) * (k2 / view.k);
-    view.k = k2; applyView();
+    zoomAt(e.clientX - rect.left, e.clientY - rect.top,
+           view.k * Math.exp(-e.deltaY * 0.0015));
   }, { passive: false });
 }
 
@@ -1137,8 +1415,12 @@ function init(){
     state.showFrames = e.target.checked; save(); render();
   });
   $("btnFit").addEventListener("click", fitView);
-  $("btnZoomIn").addEventListener("click", () => { view.k = Math.min(3, view.k * 1.25); applyView(); });
-  $("btnZoomOut").addEventListener("click", () => { view.k = Math.max(0.15, view.k / 1.25); applyView(); });
+  const zoomCenter = factor => {
+    const rect = $("stage").getBoundingClientRect();
+    zoomAt(rect.width / 2, rect.height / 2, view.k * factor);
+  };
+  $("btnZoomIn").addEventListener("click", () => zoomCenter(1.25));
+  $("btnZoomOut").addEventListener("click", () => zoomCenter(1 / 1.25));
   $("btnPng").addEventListener("click", savePng);
   $("btnList").addEventListener("click", openList);
   $("btnListClose").addEventListener("click", () => $("listOverlay").classList.remove("open"));
@@ -1153,7 +1435,7 @@ function init(){
         const p = state.persons.find(x => x.id === selectedId);
         const map = personMap(state.persons);
         const sps = p ? spousesOf(p, map) : [];
-        openAddChild([selectedId, ...sps.map(s => s.id)]);
+        openAddChild([selectedId, ...sps.slice(0, 1).map(s => s.id)], selectedId);
       }
     }));
   $("chipUnknown").addEventListener("click", () => { $("fName").value = ""; $("fName").focus(); });
@@ -1171,7 +1453,7 @@ function init(){
   $("listOverlay").addEventListener("click", e => { if (e.target === $("listOverlay")) $("listOverlay").classList.remove("open"); });
   $("btnDelete").addEventListener("click", () => {
     if (!formCtx || formCtx.mode !== "edit") return;
-    if (!confirm("この人を削除しますか？")) return;
+    if (!confirm(deleteConfirmText(formCtx.personId))) return;
     deletePerson(formCtx.personId);
     save(); closeForm(); render(); fitView();
   });
@@ -1185,7 +1467,9 @@ function init(){
 if (typeof document !== "undefined" && document.getElementById("stage")) init();
 if (typeof module !== "undefined" && module.exports){
   module.exports = { relationLabel, relationInfo, classifySides, generations,
-                     buildDisplay, layout, familyLines, spouseLines, newPerson };
+                     buildDisplay, layout, familyLines, spouseLines, newPerson,
+                     elderOf, uncleRefId, parentSlots, normalizeState, makeCtx,
+                     displayText, cardModel, expandParentChildIds, deleteConfirmText };
 }
 </script>
 </body>
