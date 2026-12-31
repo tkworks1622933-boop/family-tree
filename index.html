@@ -109,11 +109,57 @@
     background:none; border:none; color:#ffd98a; font-size:13px; font-weight:700;
     padding:2px 2px; cursor:pointer;
   }
+  #titleScreen{
+    position:fixed; inset:0; z-index:40; background:var(--bg);
+    display:flex; align-items:center; justify-content:center; padding:20px;
+  }
+  #titleScreen .box{width:min(380px,100%); text-align:center;}
+  #titleScreen h1{
+    font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+    font-size:30px; margin:0 0 8px; letter-spacing:.08em;
+  }
+  #titleScreen .sub{font-size:13px; color:#6d6257; margin:0 0 26px;}
+  #titleScreen .menu{display:flex; flex-direction:column; gap:12px;}
+  #titleScreen .menu button{
+    padding:16px; font-size:17px; font-weight:700; border-radius:14px;
+    background:var(--panel); text-align:left;
+  }
+  #titleScreen .menu button .no{color:var(--accent); margin-right:10px;}
+  #quizPanel{
+    display:none; background:var(--panel); border-bottom:1px solid var(--line);
+    padding:10px; z-index:5;
+  }
+  #quizPanel .qrow{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+  #quizPanel .spacer{flex:1;}
+  #quizProgress{font-size:13px; color:#6d6257; font-weight:700;}
+  #quizQuestion{
+    font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+    font-size:22px; font-weight:700; text-align:center; margin:12px 0 4px;
+    min-height:32px;
+  }
+  #quizFeedback{text-align:center; font-size:15px; font-weight:700; min-height:22px; margin:4px 0;}
+  #quizFeedback.ok{color:var(--descendant);}
+  #quizFeedback.ng{color:var(--maternal);}
+  #quizPatterns{display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:8px 0 4px;}
+  #quizPatterns button{padding:12px 16px; font-size:15px; font-weight:700;}
+  #quizNextRow{display:none; justify-content:center; margin-top:6px;}
+  #quizNext{padding:11px 28px; font-size:15px;}
 </style>
 </head>
 <body>
-<header>
+<div id="titleScreen">
+  <div class="box">
+    <h1>家系図</h1>
+    <p class="sub">作って、遊べる家系図</p>
+    <div class="menu">
+      <button id="btnModeTree" type="button"><span class="no">1</span>家系図を作る</button>
+      <button id="btnModeQuiz" type="button"><span class="no">2</span>クイズモード</button>
+    </div>
+  </div>
+</div>
+<header id="treeHeader">
   <div class="toolbar">
+    <button id="btnTitle" type="button">タイトル</button>
     <button id="btnList" type="button">一覧</button>
     <div class="spacer"></div>
     <button id="btnZoomOut" type="button" aria-label="縮小">−</button>
@@ -133,6 +179,24 @@
     </span>
   </div>
 </header>
+
+<div id="quizPanel">
+  <div class="qrow">
+    <button id="btnQuizTitle" type="button">タイトル</button>
+    <div class="spacer"></div>
+    <span id="quizProgress"></span>
+    <button id="btnQuizZoomOut" type="button" aria-label="縮小">−</button>
+    <button id="btnQuizZoomIn" type="button" aria-label="拡大">＋</button>
+    <button id="btnQuizFit" type="button">全体</button>
+  </div>
+  <div id="quizQuestion">クイズの出題パターンを選んでね</div>
+  <div id="quizPatterns">
+    <button id="btnQuizFromTree" type="button" class="primary">家系図から出題</button>
+    <button id="btnQuizFromRelation" type="button" class="primary">続柄だけで出題</button>
+  </div>
+  <div id="quizFeedback"></div>
+  <div id="quizNextRow"><button id="btnQuizNext" type="button" class="primary">次の問題</button></div>
+</div>
 
 <div id="stage">
   <svg id="svg" xmlns="http://www.w3.org/2000/svg"><g id="viewport"></g></svg>
@@ -210,6 +274,8 @@ let view = { x: 0, y: 0, k: 1 };
 let layoutCache = null; // {nodes, units, groups, bounds}
 let prevLayoutRanks = {}; // 配置最適化の安定性評価用（前回のユニット順位）
 let layoutOptInfo = null; // 直近の配置最適化コスト {initialCost, bestCost}
+let appMode = "title"; // title | tree | quiz
+let quiz = null; // {pattern, questions, index, score, answered, wrongId}
 
 function uid(){ return "p" + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4); }
 function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -1594,14 +1660,23 @@ function applyView(){
   $("viewport").setAttribute("transform",
     "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
 }
+function activeData(){
+  // クイズの「続柄だけで出題」はサンプル家系図、それ以外は登録済み家系図
+  if (appMode === "quiz" && quiz && quiz.pattern === "relation")
+    return { persons: quiz.persons, centerId: quiz.centerId };
+  return { persons: state.persons, centerId: state.centerId };
+}
 function render(){
-  const hasCenter = state.centerId && state.persons.some(p => p.id === state.centerId);
-  $("empty").style.display = hasCenter ? "none" : "flex";
+  const data = activeData();
+  const hasCenter = data.centerId && data.persons.some(p => p.id === data.centerId);
+  $("empty").style.display = (appMode === "tree" && !hasCenter) ? "flex" : "none";
   $("frameToggle").checked = state.showFrames;
   $("frameToggleLabel").textContent = state.showFrames ? "表示" : "非表示";
   const vp = $("viewport");
   if (!hasCenter){ vp.innerHTML = ""; layoutCache = null; updateBar(); return; }
-  layoutCache = layout(state.persons, state.centerId, state.showFrames, state.hiddenFrames);
+  const showFrames = appMode === "quiz" ? false : state.showFrames;
+  layoutCache = layout(data.persons, data.centerId, showFrames,
+                       appMode === "quiz" ? [] : state.hiddenFrames);
   const { nodes, units, groups } = layoutCache;
   const map = layoutCache.ctx.map;
   let html = "";
@@ -1613,13 +1688,24 @@ function render(){
     const st = SIDE_STYLE[n.side] || SIDE_STYLE.neutral;
     if (n.kind === "person"){
       const cm = cardModel(n, map);
-      const sel = n.personId === selectedId;
+      const sel = appMode !== "quiz" && n.personId === selectedId;
+      // クイズ中は続柄チップを隠す（中心人物の「本人」だけ表示）
+      const hideChip = appMode === "quiz" && n.personId !== data.centerId;
+      let stroke = cm.st.border, strokeW = sel ? 3 : 1.6;
+      if (appMode === "quiz" && quiz && quiz.answered && quiz.questions[quiz.index]){
+        if (quiz.questions[quiz.index].answerIds.includes(n.personId)){
+          stroke = "#2e7d5b"; strokeW = 4;
+        } else if (quiz.wrongId === n.personId){
+          stroke = "#b03a2e"; strokeW = 4;
+        }
+      }
       html += '<g class="node" data-person="' + n.personId + '">' +
         '<rect x="' + n.x + '" y="' + n.y + '" width="' + CARD_W + '" height="' + CARD_H +
-          '" rx="12" fill="' + cm.st.card + '" stroke="' + cm.st.border + '" stroke-width="' + (sel ? 3 : 1.6) + '"/>' +
-        '<rect x="' + (n.cx - cm.chipW / 2) + '" y="' + (n.y + 7) + '" width="' + cm.chipW + '" height="18" rx="9" fill="' + cm.st.chip + '"/>' +
-        '<text class="chipText" font-size="' + cm.chipFont + '" x="' + n.cx + '" y="' + (n.y + 20) + '" text-anchor="middle">' + esc(cm.label) + '</text>' +
-        '<text class="cardName" font-size="' + cm.nameFont + '" x="' + n.cx + '" y="' + (n.y + 50) + '" text-anchor="middle">' + esc(cm.name) + '</text>' +
+          '" rx="12" fill="' + cm.st.card + '" stroke="' + stroke + '" stroke-width="' + strokeW + '"/>' +
+        (hideChip ? "" :
+          '<rect x="' + (n.cx - cm.chipW / 2) + '" y="' + (n.y + 7) + '" width="' + cm.chipW + '" height="18" rx="9" fill="' + cm.st.chip + '"/>' +
+          '<text class="chipText" font-size="' + cm.chipFont + '" x="' + n.cx + '" y="' + (n.y + 20) + '" text-anchor="middle">' + esc(cm.label) + '</text>') +
+        '<text class="cardName" font-size="' + cm.nameFont + '" x="' + n.cx + '" y="' + (n.y + (hideChip ? 40 : 50)) + '" text-anchor="middle">' + esc(cm.name) + '</text>' +
         '</g>';
     } else {
       const fl = displayText(n.label, CARD_W - 12, 14, 9);
@@ -1656,6 +1742,7 @@ function updateSelection(){
 }
 function updateBar(){
   const bar = $("bottomBar");
+  if (appMode !== "tree"){ bar.style.display = "none"; return; }
   const p = state.persons.find(x => x.id === selectedId);
   if (!p){ bar.style.display = "none"; return; }
   bar.style.display = "block";
@@ -2077,7 +2164,7 @@ function initInteractions(){
       // setPointerCapture 後は pointerup の target が stage になるため対象を覚えておく
       downNode = e.target.closest ? e.target.closest(".node") : null;
       // 追加入力枠の長押し（500ms）で枠を消す。人物カードは対象外
-      if (downNode && downNode.dataset.frame){
+      if (appMode === "tree" && downNode && downNode.dataset.frame){
         const frameId = downNode.dataset.frame;
         cancelLongPress();
         longPressTimer = setTimeout(() => {
@@ -2137,6 +2224,10 @@ function initInteractions(){
     if (dragMoved) return;
     if (e.target.closest && e.target.closest("#empty")) return;
     const g = downNode; downNode = null;
+    if (appMode === "quiz"){
+      if (g && g.dataset.person) answerQuiz(g.dataset.person);
+      return;
+    }
     if (g && g.dataset.person){
       selectedId = g.dataset.person; updateSelection();
     } else if (g && g.dataset.frame && layoutCache){
@@ -2154,12 +2245,277 @@ function initInteractions(){
   }, { passive: false });
 }
 
+/* ---------- クイズ ---------- */
+// 「続柄だけで出題」用のサンプル家系図（仮名の家族）
+function sampleFamily(){
+  const P = (id, name, gender, birth, fatherId, motherId, spouseIds) =>
+    newPerson({ id, name, gender, birth, fatherId: fatherId || null,
+                motherId: motherId || null, spouseIds: spouseIds || [] });
+  const persons = [
+    P("s_pgf", "げんじ", "m", 1935, null, null, ["s_pgm"]),
+    P("s_pgm", "はな", "f", 1938, null, null, ["s_pgf"]),
+    P("s_mgf", "さぶろう", "m", 1936, null, null, ["s_mgm"]),
+    P("s_mgm", "うめ", "f", 1940, null, null, ["s_mgf"]),
+    P("s_uncle", "けん", "m", 1960, "s_pgf", "s_pgm", ["s_uncle_w"]),
+    P("s_uncle_w", "さちこ", "f", 1962, null, null, ["s_uncle"]),
+    P("s_father", "たけし", "m", 1963, "s_pgf", "s_pgm", ["s_mother"]),
+    P("s_mother", "ゆきこ", "f", 1965, "s_mgf", "s_mgm", ["s_father"]),
+    P("s_aunt", "みどり", "f", 1968, "s_mgf", "s_mgm", ["s_aunt_h"]),
+    P("s_aunt_h", "まさお", "m", 1966, null, null, ["s_aunt"]),
+    P("s_cousin1", "ゆうた", "m", 1990, "s_uncle", "s_uncle_w"),
+    P("s_cousin2", "あかり", "f", 1994, "s_aunt_h", "s_aunt"),
+    P("s_sister", "あおい", "f", 1991, "s_father", "s_mother", ["s_sister_h"]),
+    P("s_sister_h", "だいち", "m", 1990, null, null, ["s_sister"]),
+    P("s_center", "ひなた", "f", 1995, "s_father", "s_mother", ["s_spouse"]),
+    P("s_spouse", "はる", "m", 1994, null, null, ["s_center"]),
+    P("s_brother", "そうた", "m", 1998, "s_father", "s_mother", ["s_brother_w"]),
+    P("s_brother_w", "りん", "f", 1999, null, null, ["s_brother"]),
+    P("s_nephew", "そら", "m", 2018, "s_sister_h", "s_sister"),
+    P("s_niece", "めい", "f", 2021, "s_sister_h", "s_sister"),
+    P("s_child", "つむぎ", "f", 2022, "s_spouse", "s_center"),
+    P("s_bro_child", "りく", "m", 2024, "s_brother", "s_brother_w")
+  ];
+  return { persons, centerId: "s_center" };
+}
+
+function shuffle(arr, rng){
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--){
+    const j = Math.floor((rng || Math.random)() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+const QUIZ_SKIP_LABELS = new Set(["本人", "親戚", "祖先", "子孫"]);
+// 家系図から出題: 「〇〇さんの甥は？」答えが複数いる場合はどれでも正解
+function quizPoolFromTree(persons, centerId){
+  const ctx = makeCtx(persons);
+  const pool = [];
+  persons.forEach(base => {
+    if (!base.name || !base.name.trim()) return;
+    const byLabel = new Map();
+    persons.forEach(p => {
+      if (p.id === base.id) return;
+      const label = relationLabel(p.id, base.id, persons, ctx);
+      if (QUIZ_SKIP_LABELS.has(label)) return;
+      if (!byLabel.has(label)) byLabel.set(label, []);
+      byLabel.get(label).push(p.id);
+    });
+    byLabel.forEach((answerIds, label) => {
+      pool.push({ text: base.name + "さんの" + label + "は？", answerIds });
+    });
+  });
+  return pool;
+}
+// 続柄の連鎖の1歩: 表示語と、一致判定に使う続柄ラベル集合
+function quizStep(label){
+  const generic = [
+    [["息子", "娘", "子", "子供"], "子供"],
+    [["父", "母", "親"], "親"],
+    [["きょうだい"], "きょうだい"],
+    [["祖父", "祖母", "祖父・祖母", "祖父母"], "祖父母"],
+    [["夫", "妻", "配偶者"], "配偶者"],
+    [["甥", "姪", "甥・姪"], "甥・姪"]
+  ];
+  if (label === "きょうだい")
+    return { text: "きょうだい", labels: ["兄", "姉", "弟", "妹", "きょうだい"] };
+  for (const [labels, text] of generic)
+    if (labels.includes(label)) return { text, labels };
+  return { text: label, labels: [label] };
+}
+function quizNeighbors(personId, persons, ctx){
+  const r = [];
+  persons.forEach(p => {
+    if (p.id === personId) return;
+    const info = relationInfo(p.id, personId, persons, 0, ctx);
+    if (QUIZ_SKIP_LABELS.has(info.label) || info.kind === "other") return;
+    if (info.label.includes("の") || info.label.startsWith("義") ||
+        info.label.startsWith("継")) return;
+    r.push({ id: p.id, step: quizStep(info.label) });
+  });
+  return r;
+}
+function quizExpandSteps(startId, steps, persons, ctx){
+  let current = new Set([startId]);
+  steps.forEach(step => {
+    const next = new Set();
+    current.forEach(id => {
+      persons.forEach(p => {
+        if (p.id === id) return;
+        const label = relationLabel(p.id, id, persons, ctx);
+        if (step.labels.includes(label)) next.add(p.id);
+      });
+    });
+    current = next;
+  });
+  return [...current];
+}
+// 続柄だけで出題: 中心人物から続柄をたどる連鎖問題（例「姉の子供の祖父は？」）
+function quizPoolFromRelation(persons, centerId, rng){
+  const ctx = makeCtx(persons);
+  const pool = [], seen = new Set();
+  const rand = rng || Math.random;
+  for (let attempt = 0; attempt < 600 && pool.length < 60; attempt++){
+    const len = rand() < 0.45 ? 2 : 3;
+    let cur = centerId;
+    const steps = [], visited = new Set([centerId]);
+    let ok = true;
+    for (let i = 0; i < len; i++){
+      const cands = quizNeighbors(cur, persons, ctx)
+        .filter(n => !visited.has(n.id));
+      if (!cands.length){ ok = false; break; }
+      const pick = cands[Math.floor(rand() * cands.length)];
+      steps.push(pick.step);
+      visited.add(pick.id);
+      cur = pick.id;
+    }
+    if (!ok || cur === centerId) continue;
+    const text = steps.map(s2 => s2.text).join("の") + "は？";
+    if (seen.has(text)) continue;
+    const answerIds = quizExpandSteps(centerId, steps, persons, ctx)
+      .filter(id => id !== centerId);
+    if (!answerIds.length || answerIds.length > 3) continue;
+    seen.add(text);
+    pool.push({ text, answerIds });
+  }
+  return pool;
+}
+function generateQuizQuestions(persons, centerId, pattern, count, rng){
+  const pool = pattern === "relation"
+    ? quizPoolFromRelation(persons, centerId, rng)
+    : quizPoolFromTree(persons, centerId);
+  return shuffle(pool, rng).slice(0, count || 10);
+}
+
+function setMode(mode){
+  appMode = mode;
+  $("titleScreen").style.display = mode === "title" ? "flex" : "none";
+  $("treeHeader").style.display = mode === "tree" ? "block" : "none";
+  $("quizPanel").style.display = mode === "quiz" ? "block" : "none";
+  if (mode !== "quiz") quiz = null;
+  selectedId = null;
+  render();
+  fitView();
+}
+function showQuizPatternSelect(message){
+  quiz = null;
+  $("quizProgress").textContent = "";
+  $("quizQuestion").textContent = message || "クイズの出題パターンを選んでね";
+  $("quizPatterns").style.display = "flex";
+  $("quizFeedback").textContent = "";
+  $("quizFeedback").className = "";
+  $("quizNextRow").style.display = "none";
+  render();
+  fitView();
+}
+function startQuiz(pattern){
+  let persons, centerId;
+  if (pattern === "relation"){
+    const sample = sampleFamily();
+    persons = sample.persons; centerId = sample.centerId;
+  } else {
+    persons = state.persons; centerId = state.centerId;
+    if (!centerId || persons.length < 4){
+      showQuizPatternSelect("家系図の登録がまだ少ないみたい。先に家系図を作ってね");
+      return;
+    }
+  }
+  const questions = generateQuizQuestions(persons, centerId, pattern, 10);
+  if (questions.length < 3){
+    showQuizPatternSelect("出題できる問題がまだ少ないみたい。家系図に人を増やしてね");
+    return;
+  }
+  quiz = { pattern, persons, centerId, questions,
+           index: 0, score: 0, answered: false, wrongId: null };
+  $("quizPatterns").style.display = "none";
+  showQuizQuestion();
+  render();
+  fitView();
+}
+function showQuizQuestion(){
+  const q = quiz.questions[quiz.index];
+  quiz.answered = false;
+  quiz.wrongId = null;
+  $("quizProgress").textContent =
+    (quiz.index + 1) + " / " + quiz.questions.length + "問　" + quiz.score + "点";
+  $("quizQuestion").textContent = q.text;
+  $("quizFeedback").textContent = "家系図のカードをタップして答えてね";
+  $("quizFeedback").className = "";
+  $("quizNextRow").style.display = "none";
+}
+function answerQuiz(personId){
+  if (!quiz || quiz.answered || !quiz.questions[quiz.index]) return;
+  const q = quiz.questions[quiz.index];
+  const map = personMap(quiz.persons);
+  const names = q.answerIds.map(id => {
+    const p = map.get(id);
+    return p && p.name && p.name.trim() ? p.name : "名前不明";
+  }).join("・");
+  quiz.answered = true;
+  const fb = $("quizFeedback");
+  if (q.answerIds.includes(personId)){
+    quiz.score++;
+    quiz.wrongId = null;
+    fb.textContent = "正解！ " + names + " だね";
+    fb.className = "ok";
+  } else {
+    quiz.wrongId = personId;
+    fb.textContent = "ざんねん、正解は " + names + " だよ";
+    fb.className = "ng";
+  }
+  $("quizProgress").textContent =
+    (quiz.index + 1) + " / " + quiz.questions.length + "問　" + quiz.score + "点";
+  $("btnQuizNext").textContent =
+    quiz.index + 1 >= quiz.questions.length ? "結果を見る" : "次の問題";
+  $("quizNextRow").style.display = "flex";
+  render();
+}
+function nextQuiz(){
+  if (!quiz) return;
+  if (quiz.index + 1 >= quiz.questions.length){
+    const total = quiz.questions.length, score = quiz.score;
+    const pattern = quiz.pattern;
+    quiz = { pattern, persons: quiz.persons, centerId: quiz.centerId,
+             questions: [], index: 0, score, answered: true, wrongId: null };
+    $("quizProgress").textContent = "結果";
+    $("quizQuestion").textContent = total + "問中 " + score + "問正解！";
+    $("quizFeedback").textContent =
+      score === total ? "全問正解、すごい！" : "もう一度挑戦してみよう";
+    $("quizFeedback").className = "ok";
+    $("quizPatterns").style.display = "flex";
+    $("quizNextRow").style.display = "none";
+    render();
+    return;
+  }
+  quiz.index++;
+  showQuizQuestion();
+  render();
+}
+
 /* ---------- 初期化 ---------- */
 function init(){
   load();
-  render();
-  fitView();
   initInteractions();
+  setMode("title");
+  $("btnModeTree").addEventListener("click", () => setMode("tree"));
+  $("btnModeQuiz").addEventListener("click", () => {
+    setMode("quiz");
+    showQuizPatternSelect();
+  });
+  $("btnTitle").addEventListener("click", () => setMode("title"));
+  $("btnQuizTitle").addEventListener("click", () => setMode("title"));
+  $("btnQuizFromTree").addEventListener("click", () => startQuiz("tree"));
+  $("btnQuizFromRelation").addEventListener("click", () => startQuiz("relation"));
+  $("btnQuizNext").addEventListener("click", nextQuiz);
+  $("btnQuizFit").addEventListener("click", fitView);
+  $("btnQuizZoomIn").addEventListener("click", () => {
+    const rect = $("stage").getBoundingClientRect();
+    zoomAt(rect.width / 2, rect.height / 2, view.k * 1.25);
+  });
+  $("btnQuizZoomOut").addEventListener("click", () => {
+    const rect = $("stage").getBoundingClientRect();
+    zoomAt(rect.width / 2, rect.height / 2, view.k / 1.25);
+  });
   $("btnCenter").addEventListener("click", () => {
     const name = $("centerName").value.trim();
     const p = newPerson({ name });
@@ -2225,7 +2581,9 @@ if (typeof module !== "undefined" && module.exports){
   module.exports = { relationLabel, relationInfo, classifySides, generations,
                      buildDisplay, layout, familyLines, spouseLines, newPerson,
                      elderOf, uncleRefId, parentSlots, normalizeState, makeCtx,
-                     displayText, cardModel, expandParentChildIds, deleteConfirmText, computeOrderKeys };
+                     displayText, cardModel, expandParentChildIds, deleteConfirmText, computeOrderKeys,
+                     sampleFamily, quizPoolFromTree, quizPoolFromRelation,
+                     generateQuizQuestions, quizExpandSteps, quizStep };
 }
 </script>
 </body>
