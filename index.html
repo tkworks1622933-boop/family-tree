@@ -809,7 +809,40 @@ function layout(persons, centerId, showFrames){
     if (pns.length) addToGroup(pns, personNode(p.id));
   });
   nodes.filter(n => n.kind === "childFrame").forEach(n => {
-    addToGroup(n.frame.parentIds.map(id => personNode(id)).filter(Boolean), n);
+    // 子追加枠は、既存のきょうだいがいる家族グループの一員として
+    // 同じバスラインにぶら下げる。既存の子の親集合には不足親の
+    // 親追加枠（＋伯父など）が含まれ、枠側の親は実在の親だけなので
+    // 親集合が完全一致せず別グループに分かれてしまうため、
+    // 実在の親同士が包含関係にあるグループへ寄せる。
+    const frameParentIds = n.frame.parentIds;
+    let best = null, bestScore = -1;
+    groups.forEach(g => {
+      const realIds = g.parentNodes.filter(x => x.kind === "person").map(x => x.personId);
+      if (!realIds.length) return;
+      if (g.childNodes.length && g.childNodes[0].gen !== n.gen) return;
+      const common = frameParentIds.filter(id => realIds.includes(id));
+      if (!common.length) return;
+      const frameSubset = frameParentIds.every(id => realIds.includes(id));
+      const groupSubset = realIds.every(id => frameParentIds.includes(id));
+      if (!frameSubset && !groupSubset) return;
+      const score = common.length * 10 - Math.abs(realIds.length - frameParentIds.length);
+      if (score > bestScore){ bestScore = score; best = g; }
+    });
+    if (best){
+      // 枠側が実在の親を持ち込む場合は親集合に加え、
+      // その親の代わりだった親追加枠は線の起点から外す
+      frameParentIds.forEach(pid => {
+        if (!best.parentNodes.some(x => x.personId === pid)){
+          const pn = personNode(pid);
+          if (pn) best.parentNodes.push(pn);
+        }
+      });
+      if (best.parentNodes.filter(x => x.kind === "person").length >= 2)
+        best.parentNodes = best.parentNodes.filter(x => x.kind !== "parentFrame");
+      best.childNodes.push(n);
+    } else {
+      addToGroup(frameParentIds.map(id => personNode(id)).filter(Boolean), n);
+    }
   });
   // ユニット間の接続（配置の重心計算用）
   groups.forEach(g => {
