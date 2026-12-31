@@ -195,6 +195,7 @@
   <div id="quizPatterns">
     <button id="btnQuizFromTree" type="button" class="primary">家系図から出題</button>
     <button id="btnQuizFromRelation" type="button" class="primary">続柄だけで出題</button>
+    <button id="btnQuizTokugawa" type="button" class="primary">徳川家クイズ</button>
   </div>
   <div id="quizFeedback"></div>
   <div id="quizNextRow"><button id="btnQuizNext" type="button" class="primary">次の問題</button><button id="btnQuizRetry" type="button" class="primary">もう1回遊ぶ</button></div>
@@ -1664,8 +1665,9 @@ function applyView(){
     "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
 }
 function activeData(){
-  // クイズの「続柄だけで出題」はサンプル家系図、それ以外は登録済み家系図
-  if (appMode === "quiz" && quiz && quiz.pattern === "relation")
+  // クイズの「続柄だけで出題」「徳川家クイズ」はサンプル家系図、それ以外は登録済み家系図
+  if (appMode === "quiz" && quiz &&
+      (quiz.pattern === "relation" || quiz.pattern === "tokugawa"))
     return { persons: quiz.persons, centerId: quiz.centerId };
   return { persons: state.persons, centerId: state.centerId };
 }
@@ -1689,7 +1691,9 @@ function render(){
   });
   // 「続柄だけで出題」では続柄チップの代わりに出生順チップ（長男・次女など）を出す
   const isRelationQuiz = appMode === "quiz" && quiz && quiz.pattern === "relation";
-  const birthLabels = isRelationQuiz ? birthOrderLabels(data.persons) : null;
+  const isTokugawaQuiz = appMode === "quiz" && quiz && quiz.pattern === "tokugawa";
+  const birthLabels = (isRelationQuiz || isTokugawaQuiz)
+    ? birthOrderLabels(data.persons) : null;
   nodes.forEach(n => {
     const st = SIDE_STYLE[n.side] || SIDE_STYLE.neutral;
     if (n.kind === "person"){
@@ -1698,8 +1702,12 @@ function render(){
       // 続柄だけモードでは代わりに出生順チップを表示する
       let chipOverride = null, hideChip = false;
       if (appMode === "quiz"){
-        if (isRelationQuiz){
-          const bl = birthLabels.get(n.personId);
+        if (isRelationQuiz || isTokugawaQuiz){
+          // 徳川家では史実の出生順・将軍代数などをメモに持たせてチップに出す
+          // （収録範囲だけで計算すると出生順がずれるため、メモを優先する）
+          const person = map.get(n.personId);
+          const bl = (isTokugawaQuiz && person && person.memo)
+            ? person.memo : birthLabels.get(n.personId);
           if (n.personId === data.centerId)
             chipOverride = bl ? "本人・" + bl : "本人";
           else if (bl) chipOverride = bl;
@@ -2322,6 +2330,106 @@ function sampleFamily(){
   return { persons, centerId: "s_center" };
 }
 
+// 「徳川家クイズ」用のサンプル家系図（家康の子孫を広く収録、約70人）。
+// 系譜は徳川記念財団「徳川宗家略系図」、岡崎市観光協会（岡崎城公園）
+// 「家康公の子どもたち／正室・側室」、水戸徳川家系譜（徳川ミュージアム
+// 理事長講演資料）等と照合した。親子は血縁のみを線でつなぎ、養子による
+// 将軍・藩主継承（家宣・吉宗・家斉・家茂・慶喜、綱條・宗堯など）は
+// メモ（チップ表示）で補う。生年は西暦換算（12月生まれは翌年表記の場合あり）。
+// memo は史実の出生順・将軍代数・家名で、収録範囲からの計算より優先する。
+// rank は出生順クイズ（「家康さんの九男は？」）の出題に使う。
+function tokugawaFamily(){
+  const P = (id, name, gender, birth, fatherId, motherId, spouseIds, memo, rank) =>
+    newPerson({ id, name, gender, birth, fatherId: fatherId || null,
+                motherId: motherId || null, spouseIds: spouseIds || [],
+                memo: memo || "", rank: rank || "" });
+  const persons = [
+    // 家康と主な妻（子供の母が分かる範囲）
+    P("t_ieyasu", "徳川家康", "m", 1543, null, null,
+      ["t_tsukiyama", "t_oai", "t_okame", "t_yoshuin"], "初代将軍"),
+    P("t_tsukiyama", "築山殿", "f", 1542, null, null, ["t_ieyasu"], "正室"),
+    P("t_oai", "於愛の方", "f", 1552, null, null, ["t_ieyasu"], "側室・秀忠の母"),
+    P("t_okame", "お亀の方", "f", 1573, null, null, ["t_ieyasu"], "側室・義直の母"),
+    P("t_yoshuin", "お万の方", "f", 1577, null, null, ["t_ieyasu"], "側室・頼宣頼房の母"),
+    // 家康の子供たち（11男5女）
+    P("t_nobuyasu", "松平信康", "m", 1559, "t_ieyasu", "t_tsukiyama", [], "長男", "長男"),
+    P("t_kamehime", "亀姫", "f", 1560, "t_ieyasu", "t_tsukiyama", [], "長女", "長女"),
+    P("t_tokuhime", "督姫", "f", 1565, "t_ieyasu", null, [], "次女", "次女"),
+    P("t_hideyasu", "結城秀康", "m", 1574, "t_ieyasu", null, [], "次男・越前松平家祖", "次男"),
+    P("t_hidetada", "徳川秀忠", "m", 1579, "t_ieyasu", "t_oai", ["t_go"], "三男・2代将軍", "三男"),
+    P("t_tadayoshi", "松平忠吉", "m", 1580, "t_ieyasu", "t_oai", [], "四男", "四男"),
+    P("t_furihime", "振姫", "f", 1580, "t_ieyasu", null, [], "三女", "三女"),
+    P("t_nobuyoshi", "武田信吉", "m", 1583, "t_ieyasu", null, [], "五男", "五男"),
+    P("t_tadateru", "松平忠輝", "m", 1592, "t_ieyasu", null, [], "六男", "六男"),
+    P("t_matsuchiyo", "松千代", "m", 1594, "t_ieyasu", null, [], "七男", "七男"),
+    P("t_senchiyo", "仙千代", "m", 1595, "t_ieyasu", "t_okame", [], "八男", "八男"),
+    P("t_matsuhime", "松姫", "f", 1595, "t_ieyasu", null, [], "四女", "四女"),
+    P("t_yoshinao", "徳川義直", "m", 1601, "t_ieyasu", "t_okame", [], "九男・尾張家祖", "九男"),
+    P("t_yorinobu", "徳川頼宣", "m", 1602, "t_ieyasu", "t_yoshuin", [], "十男・紀伊家祖", "十男"),
+    P("t_yorifusa", "徳川頼房", "m", 1603, "t_ieyasu", "t_yoshuin", [], "十一男・水戸家祖", "十一男"),
+    P("t_ichihime", "市姫", "f", 1607, "t_ieyasu", null, [], "五女", "五女"),
+    // 秀忠の家族
+    P("t_go", "江", "f", 1573, null, null, ["t_hidetada"], "秀忠の正室"),
+    P("t_senhime", "千姫", "f", 1597, "t_hidetada", "t_go", [], "秀忠の長女", "長女"),
+    P("t_tamahime", "珠姫", "f", 1599, "t_hidetada", "t_go", [], "秀忠の次女", "次女"),
+    P("t_katsuhime", "勝姫", "f", 1601, "t_hidetada", "t_go", [], "秀忠の三女", "三女"),
+    P("t_hatsuhime", "初姫", "f", 1602, "t_hidetada", "t_go", [], "秀忠の四女", "四女"),
+    P("t_iemitsu", "徳川家光", "m", 1604, "t_hidetada", "t_go", [], "3代将軍"),
+    P("t_tadanaga", "徳川忠長", "m", 1606, "t_hidetada", "t_go", [], "家光の弟"),
+    P("t_masako", "和子", "f", 1607, "t_hidetada", "t_go", [], "秀忠の五女", "五女"),
+    // 秀康の子
+    P("t_tadanao", "松平忠直", "m", 1595, "t_hideyasu", null, [], "秀康の長男", "長男"),
+    // 家光の子と将軍本家（家綱・綱吉・綱重→家宣→家継）
+    P("t_chiyohime", "千代姫", "f", 1637, "t_iemitsu", null, [], "家光の長女", "長女"),
+    P("t_ietsuna", "徳川家綱", "m", 1641, "t_iemitsu", null, [], "4代将軍"),
+    P("t_tsunashige", "徳川綱重", "m", 1644, "t_iemitsu", null, [], "甲府家・家宣の父"),
+    P("t_tsunayoshi", "徳川綱吉", "m", 1646, "t_iemitsu", null, [], "5代将軍・家綱の弟"),
+    P("t_tsuruhime", "鶴姫", "f", 1677, "t_tsunayoshi", null, [], "綱吉の長女", "長女"),
+    P("t_ienobu", "徳川家宣", "m", 1662, "t_tsunashige", null, [], "6代将軍・綱吉の養子"),
+    P("t_ietsugu", "徳川家継", "m", 1709, "t_ienobu", null, [], "7代将軍"),
+    // 尾張徳川家
+    P("t_mitsutomo", "徳川光友", "m", 1625, "t_yoshinao", null, [], "尾張藩2代"),
+    P("t_tsunanaga", "徳川綱誠", "m", 1652, "t_mitsutomo", null, [], "尾張藩3代・母は千代姫"),
+    P("t_yoshimichi", "徳川吉通", "m", 1689, "t_tsunanaga", null, [], "尾張藩4代"),
+    P("t_muneharu", "徳川宗春", "m", 1696, "t_tsunanaga", null, [], "尾張藩7代"),
+    // 紀伊徳川家と吉宗
+    P("t_mitsusada", "徳川光貞", "m", 1627, "t_yorinobu", null, [], "紀伊藩2代"),
+    P("t_tsunakyo", "徳川綱教", "m", 1665, "t_mitsusada", null, [], "紀伊藩3代", "長男"),
+    P("t_yorimoto", "徳川頼職", "m", 1680, "t_mitsusada", null, [], "紀伊藩4代", "三男"),
+    P("t_yoshimune", "徳川吉宗", "m", 1684, "t_mitsusada", null, [], "8代将軍・紀伊家から", "四男"),
+    // 水戸徳川家（頼房→頼重・光圀、綱條・宗堯は養子継承、血縁は頼重の子孫）
+    P("t_yorishige", "松平頼重", "m", 1622, "t_yorifusa", null, [], "頼房の長男・高松家祖", "長男"),
+    P("t_mitsukuni", "徳川光圀", "m", 1628, "t_yorifusa", null, [], "水戸藩2代・水戸黄門"),
+    P("t_tsunaeda", "徳川綱條", "m", 1656, "t_yorishige", null, [], "水戸藩3代・光圀の養子"),
+    P("t_yoriaki", "松平頼章", "m", 1661, "t_yorishige", null, [], "頼重の四男", "四男"),
+    P("t_yoritoyo", "松平頼豊", "m", 1680, "t_yoriaki", null, [], "宗堯の父"),
+    P("t_munetaka", "徳川宗堯", "m", 1705, "t_yoritoyo", null, [], "水戸藩4代・綱條の養子"),
+    P("t_munemoto", "徳川宗翰", "m", 1728, "t_munetaka", null, [], "水戸藩5代"),
+    P("t_harumori", "徳川治保", "m", 1751, "t_munemoto", null, [], "水戸藩6代"),
+    P("t_harutoshi", "徳川治紀", "m", 1773, "t_harumori", null, [], "水戸藩7代"),
+    P("t_narinobu", "徳川斉脩", "m", 1797, "t_harutoshi", null, [], "水戸藩8代", "長男"),
+    P("t_nariaki", "徳川斉昭", "m", 1800, "t_harutoshi", null, [], "水戸藩9代・慶喜の父", "三男"),
+    P("t_yoshiatsu", "徳川慶篤", "m", 1832, "t_nariaki", null, [], "水戸藩10代", "長男"),
+    P("t_yoshinobu", "徳川慶喜", "m", 1837, "t_nariaki", null, [], "15代将軍・一橋家から", "七男"),
+    P("t_akitake", "徳川昭武", "m", 1853, "t_nariaki", null, [], "水戸藩11代", "十八男"),
+    // 吉宗の子・御三卿・将軍本家（家重→家治、宗尹→治済→家斉→家慶・斉順）
+    P("t_ieshige", "徳川家重", "m", 1712, "t_yoshimune", null, [], "9代将軍", "長男"),
+    P("t_munetake", "徳川宗武", "m", 1716, "t_yoshimune", null, [], "田安家祖", "次男"),
+    P("t_munetada", "徳川宗尹", "m", 1721, "t_yoshimune", null, [], "一橋家祖", "四男"),
+    P("t_ieharu", "徳川家治", "m", 1737, "t_ieshige", null, [], "10代将軍", "長男"),
+    P("t_shigeyoshi", "徳川重好", "m", 1745, "t_ieshige", null, [], "清水家祖", "次男"),
+    P("t_sadanobu", "松平定信", "m", 1759, "t_munetake", null, [], "宗武の七男・寛政の改革", "七男"),
+    P("t_iemoto", "徳川家基", "m", 1762, "t_ieharu", null, [], "家治の長男・世子", "長男"),
+    P("t_harusada", "徳川治済", "m", 1751, "t_munetada", null, [], "一橋家2代・家斉の父"),
+    P("t_ienari", "徳川家斉", "m", 1773, "t_harusada", null, [], "11代将軍・一橋家から"),
+    P("t_ieyoshi", "徳川家慶", "m", 1793, "t_ienari", null, [], "12代将軍", "次男"),
+    P("t_nariyuki", "徳川斉順", "m", 1801, "t_ienari", null, [], "紀伊藩11代・家茂の父", "七男"),
+    P("t_iesada", "徳川家定", "m", 1824, "t_ieyoshi", null, [], "13代将軍"),
+    P("t_iemochi", "徳川家茂", "m", 1846, "t_nariyuki", null, [], "14代将軍・紀伊家から")
+  ];
+  return { persons, centerId: "t_ieyasu" };
+}
+
 // 出生順ラベル: きょうだい内の同性順位＋性別から「長男・次男・長女・次女…」を計算する。
 // ひとりっ子も最初の息子／娘として長男／長女と表示する。
 // 親が登録されていない人（配偶者や最上位世代）は順序が分からないため表示しない。
@@ -2496,6 +2604,12 @@ function quizPoolFromTree(persons, centerId){
       entry.ids.push(id);
       entry.level = Math.min(entry.level, quizTreeLevel(info));
     });
+    // 出生順の問題（徳川家サンプル等、rank を持つ子がいる場合のみ。
+    // 例「徳川家康さんの九男は？」答えはその出生順の子）
+    persons.forEach(p => {
+      if ((p.fatherId === base.id || p.motherId === base.id) && p.rank)
+        addQuestion(p.rank, [p.id], 1);
+    });
     byTerm.forEach((entry, term) => {
       // 汎用語として既に出した問題は、包含表の正解集合が正しいので上書きしない。
       // ただし具体語が汎用語と同名で集合が狭い場合（例:「おじ」は伯父・叔父の包含）
@@ -2633,9 +2747,17 @@ function quizPoolFromRelation(persons, centerId, rng){
 // 同じ起点・同じ続柄の問題が偏らないよう、選択時に上限を設ける。
 function generateQuizQuestions(persons, centerId, pattern, count, rng){
   const n = count || 10;
-  const pool = pattern === "relation"
+  let pool = pattern === "relation"
     ? quizPoolFromRelation(persons, centerId, rng)
     : quizPoolFromTree(persons, centerId);
+  if (pattern === "tokugawa"){
+    // 徳川家は人数が多いので、答えが多すぎる問題（家康の孫12人など）と
+    // 「夫の妻」のような言い回しの問題は出題しない
+    pool = pool.filter(q => q.answerIds.length <= 4 &&
+      !/継母|継父/.test(q.term || "") &&
+      (!/の/.test(q.term || "") ||
+       ["息子の妻", "娘の夫", "いとこの子", "親のいとこ"].includes(q.term)));
+  }
   const byLevel = [1, 2, 3].map(lv => shuffle(pool.filter(q => q.level === lv), rng));
   // 10問なら 3 / 4 / 3 を目安に、不足分は近い難易度から補う
   const quota = [Math.round(n * 0.3), Math.round(n * 0.4), 0];
@@ -2722,6 +2844,9 @@ function startQuiz(pattern){
   let persons, centerId;
   if (pattern === "relation"){
     const sample = sampleFamily();
+    persons = sample.persons; centerId = sample.centerId;
+  } else if (pattern === "tokugawa"){
+    const sample = tokugawaFamily();
     persons = sample.persons; centerId = sample.centerId;
   } else {
     persons = state.persons; centerId = state.centerId;
@@ -2825,6 +2950,7 @@ function init(){
   $("btnQuizTitle").addEventListener("click", () => setMode("title"));
   $("btnQuizFromTree").addEventListener("click", () => startQuiz("tree"));
   $("btnQuizFromRelation").addEventListener("click", () => startQuiz("relation"));
+  $("btnQuizTokugawa").addEventListener("click", () => startQuiz("tokugawa"));
   $("btnQuizNext").addEventListener("click", nextQuiz);
   $("btnQuizRetry").addEventListener("click", () => {
     if (quiz && quiz.pattern) startQuiz(quiz.pattern);
@@ -2904,7 +3030,7 @@ if (typeof module !== "undefined" && module.exports){
                      buildDisplay, layout, familyLines, spouseLines, newPerson,
                      elderOf, uncleRefId, parentSlots, normalizeState, makeCtx,
                      displayText, cardModel, expandParentChildIds, deleteConfirmText, computeOrderKeys,
-                     sampleFamily, quizPoolFromTree, quizPoolFromRelation,
+                     sampleFamily, tokugawaFamily, quizPoolFromTree, quizPoolFromRelation,
                      generateQuizQuestions, quizExpandSteps, quizStep,
                      birthOrderLabels, quizAnswerNames, QUIZ_TERM_GROUPS,
                      quizFocusView };
