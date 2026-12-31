@@ -588,11 +588,136 @@ function childFrame(parents, persons, centerId, gen, side){
   };
 }
 
+
+/* ---------- 配置順序キー ----------
+   どの世代・どの夫婦でも「夫側の家系ブロックが左、妻側が右」に
+   一貫するよう、各人物に再帰的な順序キーを付ける。
+   中心人物の祖先は二進の家系位置（父=左0、母=右1）で決め、
+   直系のきょうだいは直系の外側（夫側なら左、妻側なら右）に置く。
+   並び順はこのキーで固定し、重心計算は位置調整だけに使う。 */
+function computeOrderKeys(persons, centerId, ctx){
+  const map = ctx.map;
+  const key = new Map();
+  const direct = new Set(); // 中心（と配偶者）への直系
+  if (!map.has(centerId)) return key;
+  key.set(centerId, 0); direct.add(centerId);
+  // 祖先を二進位置で配置: depth d、経路値 v（父=0/母=1）→ v-(2^d-1)/2
+  const assignAncestors = (rootId, rootKey, scale) => {
+    const queue = [[rootId, 0, 0]];
+    const seen = new Set([rootId]);
+    while (queue.length){
+      const [id, v, d] = queue.shift();
+      const person = map.get(id); if (!person) continue;
+      [[person.fatherId, 0], [person.motherId, 1]].forEach(([pid, bit]) => {
+        if (!pid || !map.has(pid) || seen.has(pid)) return;
+        seen.add(pid); direct.add(pid);
+        const nv = v * 2 + bit, nd = d + 1;
+        if (!key.has(pid))
+          key.set(pid, rootKey + (nv - (Math.pow(2, nd) - 1) / 2) * scale);
+        queue.push([pid, nv, nd]);
+      });
+    }
+  };
+  assignAncestors(centerId, 0, 1);
+  // 中心人物の配偶者は右隣、その家系も夫側左・妻側右で右ブロックに置く
+  const center = map.get(centerId);
+  spousesOf(center, map).forEach(sp => {
+    if (!key.has(sp.id)) key.set(sp.id, 0.6);
+    assignAncestors(sp.id, 0.6, 0.9);
+  });
+  const siblingIndex = (p, sibs) => {
+    const group = [p, ...sibs].sort((a, b) => persons.indexOf(a) - persons.indexOf(b));
+    return group.indexOf(p);
+  };
+  const outward = idx => 0.30 + 0.16 * (1 - Math.pow(0.5, idx)); // 上限つきで隣ブロックへ越境しない
+  // 直系の子（中心に近い側）をたどって、その人物が父側か母側か判定
+  const directRole = (a) => {
+    for (const ch of childrenOf(a.id, persons, ctx)){
+      if (!direct.has(ch.id)) continue;
+      if (ch.fatherId === a.id) return -1;
+      if (ch.motherId === a.id) return 1;
+    }
+    if (a.gender === "m") return -1;
+    if (a.gender === "f") return 1;
+    return (key.get(a.id) || 0) < 0 ? -1 : 1;
+  };
+  let progress = true, guard = 0;
+  while (progress && guard++ < persons.length + 5){
+    progress = false;
+    for (const p of persons){
+      if (key.has(p.id)) continue;
+      const sibs = siblingsOf(p, persons, ctx);
+      // 1) 直系のきょうだい: 直系の外側へ（夫側=左、妻側=右）
+      const directSib = sibs.find(q => direct.has(q.id) && key.has(q.id));
+      if (directSib){
+        if (directSib.id === centerId){
+          const idx = siblingIndex(p, sibs.filter(q => q.id !== centerId));
+          const n = sibs.length;
+          key.set(p.id, (idx - (n - 1) / 2) * 0.18 + (idx >= n / 2 ? 0.09 : -0.09));
+        } else {
+          const idx = siblingIndex(p, sibs.filter(q => !direct.has(q.id)));
+          key.set(p.id, key.get(directSib.id) + directRole(directSib) * outward(idx));
+        }
+        progress = true; continue;
+      }
+      // 2) 配偶者: 相手のすぐ隣（夫が左・妻が右）
+      const sp = spousesOf(p, map).find(q => key.has(q.id));
+      if (sp){
+        key.set(p.id, key.get(sp.id) + (p.gender === "m" ? -0.06 : 0.06));
+        progress = true; continue;
+      }
+      // 3) 親が決まっている子: 親（夫婦なら中点）の下にきょうだい順で
+      const pars = parentsOf(p, map).filter(q => key.has(q.id));
+      if (pars.length){
+        const base = pars.reduce((sum, q) => sum + key.get(q.id), 0) / pars.length;
+        const sibGroup = persons.filter(q =>
+          (p.fatherId && q.fatherId === p.fatherId) ||
+          (p.motherId && q.motherId === p.motherId));
+        const idx = sibGroup.indexOf(p), n = sibGroup.length;
+        const step = n > 1 ? Math.min(0.12, 0.6 / (n - 1)) : 0;
+        key.set(p.id, base + (idx - (n - 1) / 2) * step);
+        progress = true; continue;
+      }
+      // 4) 子が決まっている親: 父は子の左、母は子の右
+      const child = childrenOf(p.id, persons, ctx).find(q => key.has(q.id));
+      if (child){
+        const isFather = child.fatherId === p.id;
+        key.set(p.id, key.get(child.id) + (isFather ? -0.45 : 0.45));
+        progress = true; continue;
+      }
+      // 5) その他のきょうだい: 相手の外側へ
+      const sib = sibs.find(q => key.has(q.id));
+      if (sib){
+        const dir = (key.get(sib.id) || 0) < 0 ? -1 : 1;
+        key.set(p.id, key.get(sib.id) + dir * (0.3 + siblingIndex(p, sibs) * 0.07));
+        progress = true; continue;
+      }
+    }
+  }
+  persons.forEach((p, i) => { if (!key.has(p.id)) key.set(p.id, 10 + i * 0.01); });
+  return key;
+}
+
 /* ---------- 配置 ---------- */
 function layout(persons, centerId, showFrames){
   const ctx = makeCtx(persons);
   const map = ctx.map;
   const { nodes } = buildDisplay(persons, centerId, showFrames, ctx);
+  const orderKeys = computeOrderKeys(persons, centerId, ctx);
+  nodes.forEach(n => {
+    if (n.kind === "person") n.orderKey = orderKeys.get(n.personId) ?? 0;
+    else if (n.kind === "parentFrame"){
+      const childKeys = n.frame.childIds.map(id => orderKeys.get(id)).filter(v => v != null);
+      const base = childKeys.length ? childKeys.reduce((a, b) => a + b, 0) / childKeys.length : 0;
+      n.orderKey = base + (n.frame.missingFather && !n.frame.missingMother ? -0.45
+                         : n.frame.missingMother && !n.frame.missingFather ? 0.45 : 0);
+    }
+    else if (n.kind === "childFrame"){
+      const parentKeys = n.frame.parentIds.map(id => orderKeys.get(id)).filter(v => v != null);
+      n.orderKey = (parentKeys.length ? parentKeys.reduce((a, b) => a + b, 0) / parentKeys.length : 0) + 0.38;
+    }
+    else n.orderKey = 0.6; // spouseFrame
+  });
   const nodeById = new Map(nodes.map(n => [n.id, n]));
   const personNode = id => nodeById.get("n:" + id);
 
@@ -600,7 +725,9 @@ function layout(persons, centerId, showFrames){
   const units = [], unitOf = new Map();
   const makeUnit = (ns) => {
     const u = { nodes: ns, gen: ns[0].gen, width: ns.length * CARD_W + (ns.length - 1) * COUPLE_GAP,
-                center: 0, desired: 0, neighbors: new Set() };
+                center: 0, desired: 0, neighbors: new Set(),
+                orderKey: ns.some(n => n.personId === centerId) ? 0
+                        : ns.reduce((sum, n) => sum + (n.orderKey || 0), 0) / ns.length };
     ns.forEach(n => { n.unit = u; unitOf.set(n.id, u); });
     units.push(u); return u;
   };
@@ -664,20 +791,17 @@ function layout(persons, centerId, showFrames){
     });
   });
 
-  // 初期順序: 父方ブロック左・母方ブロック右
-  const sideRank = { paternal: 0, neutral: 1, center: 2, descendant: 2, spouse: 3, maternal: 4 };
-  const sideBias = { paternal: -36, neutral: 0, center: 0, descendant: 0, spouse: 36, maternal: 36 };
-  const unitSide = u => u.nodes.map(n => n.side).sort((a, b) => sideRank[a] - sideRank[b])[0];
+  // 並び順: 順序キーで固定（どの世代でも夫側ブロック左・妻側ブロック右）
   const byGen = new Map();
   units.forEach(u => { if (!byGen.has(u.gen)) byGen.set(u.gen, []); byGen.get(u.gen).push(u); });
   const gensSorted = [...byGen.keys()].sort((a, b) => a - b);
   byGen.forEach(list => {
-    list.sort((a, b) => sideRank[unitSide(a)] - sideRank[unitSide(b)]);
+    list.sort((a, b) => a.orderKey - b.orderKey);
     let x = 0;
     list.forEach(u => { u.center = x + u.width / 2; u.desired = u.center; x += u.width + GAP_X; });
   });
   const placeRow = (list) => {
-    list.sort((a, b) => a.desired - b.desired);
+    // 順序は変えず、希望位置（重心）に寄せて重なりだけ解消する
     let cursor = -Infinity;
     list.forEach(u => {
       u.center = Math.max(u.desired, cursor + u.width / 2);
@@ -696,9 +820,8 @@ function layout(persons, centerId, showFrames){
         const ns = [...u.neighbors];
         if (ns.length){
           const avg = ns.reduce((s, n) => s + n.center, 0) / ns.length;
-          const bias = sideBias[unitSide(u)] || 0;
           const isChildFrame = u.nodes.length === 1 && u.nodes[0].kind === "childFrame";
-          u.desired = avg + bias + (isChildFrame ? 90 : 0);
+          u.desired = avg + (isChildFrame ? 90 : 0);
         }
       });
       placeRow(list);
@@ -1469,7 +1592,7 @@ if (typeof module !== "undefined" && module.exports){
   module.exports = { relationLabel, relationInfo, classifySides, generations,
                      buildDisplay, layout, familyLines, spouseLines, newPerson,
                      elderOf, uncleRefId, parentSlots, normalizeState, makeCtx,
-                     displayText, cardModel, expandParentChildIds, deleteConfirmText };
+                     displayText, cardModel, expandParentChildIds, deleteConfirmText, computeOrderKeys };
 }
 </script>
 </body>
