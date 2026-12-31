@@ -379,21 +379,34 @@ function relationInfoInner(pid, centerId, persons, depth, ctx){
       return { label: genderWord(p, "甥", "姪", "甥・姪"), kind: "nephew" };
   }
   if (depth < 2){
-    // 親族の配偶者（例: 叔母の夫、息子の妻、継母）
+    // 親族の配偶者（例: 伯母の夫=伯父、兄の妻=義姉、息子の妻=嫁、継母）
+    const inLawLabel = {
+      "伯母|m":"伯父", "叔母|m":"叔父", "大伯母|m":"大伯父", "大叔母|m":"大叔父",
+      "おば|m":"おじ", "大おば|m":"大おじ",
+      "伯父|f":"伯母", "叔父|f":"叔母", "大伯父|f":"大伯母", "大叔父|f":"大叔母",
+      "おじ|f":"おば", "大おじ|f":"大おば",
+      "兄|f":"義姉", "弟|f":"義妹", "姉|m":"義兄", "妹|m":"義弟",
+      "息子|f":"嫁", "娘|m":"婿"
+    };
     for (const s of spousesOf(p, map)){
       if (s.id === centerId) continue;
       const rel = relationInfo(s.id, centerId, persons, depth + 1, ctx);
       if (rel.kind === "parent" && pid !== c.fatherId && pid !== c.motherId)
         return { label: genderWord(p, "継父", "継母", "継親"), kind: "stepParent" };
-      if (rel.kind !== "other" && rel.kind !== "spouse")
-        return { label: rel.label + "の" + genderWord(p, "夫", "妻", "配偶者"), kind: "inLaw" };
+      if (rel.kind !== "other" && rel.kind !== "spouse"){
+        const unified = inLawLabel[rel.label + "|" + p.gender];
+        return { label: unified || rel.label + "の" + genderWord(p, "夫", "妻", "配偶者"), kind: "inLaw" };
+      }
     }
-    // 配偶者の親族（例: 妻の父）
+    // 配偶者の親族（例: 妻の兄=義兄、妻の父=義父）
     for (const s of spousesOf(c, map)){
       if (s.id === pid) continue;
       const rel = relationInfo(pid, s.id, persons, depth + 1, ctx);
-      if (rel.kind !== "other" && rel.kind !== "self")
+      if (rel.kind !== "other" && rel.kind !== "self"){
+        if (["兄","弟","姉","妹","父","母"].includes(rel.label))
+          return { label: "義" + rel.label, kind: "spouseRelative" };
         return { label: genderWord(s, "夫", "妻", "配偶者") + "の" + rel.label, kind: "spouseRelative" };
+      }
     }
   }
   return { label: "親戚", kind: "other" };
@@ -476,13 +489,13 @@ function generations(persons, centerId, ctx){
 }
 
 /* ---------- 表示ノード（人物＋追加入力枠） ---------- */
-function hypotheticalLabel(makeTemp, persons, centerId){
+function hypotheticalLabel(makeTemp, persons, centerId, genders){
   // 追加される人の続柄ラベル。性別未定なら男女両方を併記
-  const labels = ["m", "f"].map(g => {
+  const labels = (genders || ["m", "f"]).map(g => {
     const temp = makeTemp(g);
     return relationLabel(temp.id, centerId, [...persons, temp]);
   });
-  return labels[0] === labels[1] ? labels[0] : labels[0] + "・" + labels[1];
+  return labels.length === 1 || labels[0] === labels[1] ? labels[0] : labels[0] + "・" + labels[1];
 }
 function buildDisplay(persons, centerId, showFrames, ctx){
   ctx = ctx || makeCtx(persons);
@@ -522,7 +535,10 @@ function buildDisplay(persons, centerId, showFrames, ctx){
         if (p.id === existingParent)
           return { ...p, spouseIds: [...(p.spouseIds || []), "__temp"] };
         return p;
-      }), centerId);
+      }), centerId,
+      // 片親だけ不足なら性別は決まる（父不足=伯父、母不足=伯母のように単独表記）
+      grp.missingFather && !grp.missingMother ? ["m"]
+        : grp.missingMother && !grp.missingFather ? ["f"] : null);
       frames.push({
         id: "f:parent:" + key, kind: "parentFrame",
         gen: (gen.get(rep.id) || 0) - 1, side: side.get(rep.id) || "neutral",
@@ -629,7 +645,9 @@ function computeOrderKeys(persons, centerId, ctx){
     const group = [p, ...sibs].sort((a, b) => persons.indexOf(a) - persons.indexOf(b));
     return group.indexOf(p);
   };
-  const outward = idx => 0.30 + 0.16 * (1 - Math.pow(0.5, idx)); // 上限つきで隣ブロックへ越境しない
+  const outward = idx => 0.30 + idx * 0.18; // きょうだいごとに等間隔（子のブロックが入り混じらない幅）
+  const genMap = generations(persons, centerId, ctx);
+  const childStep = gen => 0.035 * Math.pow(0.45, Math.max(0, gen)); // 世代が下るほど細かく
   // 直系の子（中心に近い側）をたどって、その人物が父側か母側か判定
   const directRole = (a) => {
     for (const ch of childrenOf(a.id, persons, ctx)){
@@ -663,7 +681,7 @@ function computeOrderKeys(persons, centerId, ctx){
       // 2) 配偶者: 相手のすぐ隣（夫が左・妻が右）
       const sp = spousesOf(p, map).find(q => key.has(q.id));
       if (sp){
-        key.set(p.id, key.get(sp.id) + (p.gender === "m" ? -0.06 : 0.06));
+        key.set(p.id, key.get(sp.id) + (p.gender === "m" ? -0.012 : 0.012));
         progress = true; continue;
       }
       // 3) 親が決まっている子: 親（夫婦なら中点）の下にきょうだい順で
@@ -674,7 +692,8 @@ function computeOrderKeys(persons, centerId, ctx){
           (p.fatherId && q.fatherId === p.fatherId) ||
           (p.motherId && q.motherId === p.motherId));
         const idx = sibGroup.indexOf(p), n = sibGroup.length;
-        const step = n > 1 ? Math.min(0.12, 0.6 / (n - 1)) : 0;
+        const baseStep = childStep(genMap.get(p.id) || 0);
+        const step = n > 1 ? Math.min(baseStep, 0.16 * Math.pow(0.45, Math.max(0, genMap.get(p.id) || 0)) / (n - 1)) : 0;
         key.set(p.id, base + (idx - (n - 1) / 2) * step);
         progress = true; continue;
       }
@@ -689,7 +708,7 @@ function computeOrderKeys(persons, centerId, ctx){
       const sib = sibs.find(q => key.has(q.id));
       if (sib){
         const dir = (key.get(sib.id) || 0) < 0 ? -1 : 1;
-        key.set(p.id, key.get(sib.id) + dir * (0.3 + siblingIndex(p, sibs) * 0.07));
+        key.set(p.id, key.get(sib.id) + dir * (0.18 + siblingIndex(p, sibs) * 0.05));
         progress = true; continue;
       }
     }
@@ -707,14 +726,23 @@ function layout(persons, centerId, showFrames){
   nodes.forEach(n => {
     if (n.kind === "person") n.orderKey = orderKeys.get(n.personId) ?? 0;
     else if (n.kind === "parentFrame"){
-      const childKeys = n.frame.childIds.map(id => orderKeys.get(id)).filter(v => v != null);
-      const base = childKeys.length ? childKeys.reduce((a, b) => a + b, 0) / childKeys.length : 0;
-      n.orderKey = base + (n.frame.missingFather && !n.frame.missingMother ? -0.45
-                         : n.frame.missingMother && !n.frame.missingFather ? 0.45 : 0);
+      // 既存の親のすぐ隣（父枠は左・母枠は右）。子基準だと家族ブロックを外れる
+      const epKey = n.frame.existingParentId ? orderKeys.get(n.frame.existingParentId) : null;
+      if (epKey != null){
+        n.orderKey = epKey + (n.frame.missingFather && !n.frame.missingMother ? -0.012 : 0.012);
+      } else {
+        const childKeys = n.frame.childIds.map(id => orderKeys.get(id)).filter(v => v != null);
+        n.orderKey = childKeys.length ? childKeys.reduce((a, b) => a + b, 0) / childKeys.length : 0;
+      }
     }
     else if (n.kind === "childFrame"){
+      // 自家族の子ブロックの末尾に置く（他家族の子を横切らない）
       const parentKeys = n.frame.parentIds.map(id => orderKeys.get(id)).filter(v => v != null);
-      n.orderKey = (parentKeys.length ? parentKeys.reduce((a, b) => a + b, 0) / parentKeys.length : 0) + 0.38;
+      const base = parentKeys.length ? parentKeys.reduce((a, b) => a + b, 0) / parentKeys.length : 0;
+      const kidIds = new Set();
+      n.frame.parentIds.forEach(pid => childrenOf(pid, persons, ctx).forEach(ch => kidIds.add(ch.id)));
+      const step = 0.035 * Math.pow(0.45, Math.max(0, n.gen));
+      n.orderKey = base + (kidIds.size / 2) * step + step;
     }
     else n.orderKey = 0.6; // spouseFrame
   });
@@ -797,6 +825,47 @@ function layout(persons, centerId, showFrames){
   const gensSorted = [...byGen.keys()].sort((a, b) => a - b);
   byGen.forEach(list => {
     list.sort((a, b) => a.orderKey - b.orderKey);
+    list.forEach((u, i) => { u.rank = i; });
+  });
+  // 中心世代以下は「親ユニットの並び順」を主キーにして家族ブロックを連続させる。
+  // これで伯母Aの子・伯母Bの子が入り混じらず、線が交差しない。
+  const bloodKinds = new Set(["self","sibling","child","descendant","cousin","parentCousin","cousinChild","nephew"]);
+  const parentUnitRank = (person) => {
+    const ranks = [person.fatherId, person.motherId]
+      .map(pid => pid && personNode(pid) ? personNode(pid).unit.rank : null)
+      .filter(v => v != null);
+    return ranks.length ? ranks.reduce((a, b) => a + b, 0) / ranks.length : null;
+  };
+  const unitAnchor = (u) => {
+    const frameNode = u.nodes.find(n => n.kind === "childFrame");
+    if (frameNode){
+      const ranks = frameNode.frame.parentIds
+        .map(pid => personNode(pid) ? personNode(pid).unit.rank : null)
+        .filter(v => v != null);
+      if (ranks.length) return ranks.reduce((a, b) => a + b, 0) / ranks.length;
+    }
+    const members = u.nodes.filter(n => n.kind === "person")
+      .map(n => map.get(n.personId)).filter(Boolean);
+    const withParents = members
+      .map(p => ({ p, rank: parentUnitRank(p),
+                   blood: bloodKinds.has(relationInfo(p.id, centerId, persons, 0, ctx).kind) }))
+      .filter(x => x.rank != null);
+    if (withParents.length){
+      const blood = withParents.filter(x => x.blood);
+      return (blood.length ? blood : withParents)[0].rank;
+    }
+    return u.rank;
+  };
+  gensSorted.filter(g => g >= 0).forEach(g => {
+    const list = byGen.get(g);
+    list.forEach(u => {
+      u.anchor = unitAnchor(u);
+      u.frameLast = u.nodes.some(n => n.kind === "childFrame") ? 1 : 0;
+    });
+    list.sort((a, b) => a.anchor - b.anchor || a.frameLast - b.frameLast || a.orderKey - b.orderKey);
+    list.forEach((u, i) => { u.rank = i; });
+  });
+  byGen.forEach(list => {
     let x = 0;
     list.forEach(u => { u.center = x + u.width / 2; u.desired = u.center; x += u.width + GAP_X; });
   });
@@ -821,7 +890,7 @@ function layout(persons, centerId, showFrames){
         if (ns.length){
           const avg = ns.reduce((s, n) => s + n.center, 0) / ns.length;
           const isChildFrame = u.nodes.length === 1 && u.nodes[0].kind === "childFrame";
-          u.desired = avg + (isChildFrame ? 90 : 0);
+          u.desired = avg;
         }
       });
       placeRow(list);
@@ -851,7 +920,6 @@ function layout(persons, centerId, showFrames){
 /* ---------- 線（家族単位で分離） ---------- */
 function familyLines(groups, includeFrames){
   // 戻り値: [{d: path文字列, dots:[[x,y],...]}]
-  const lines = [];
   const usable = groups.map(g => ({
     parentNodes: g.parentNodes.filter(n => includeFrames || n.kind === "person"),
     childNodes: g.childNodes.filter(n => includeFrames || n.kind === "person")
@@ -867,6 +935,7 @@ function familyLines(groups, includeFrames){
     if (!byChildGen.has(cg)) byChildGen.set(cg, []);
     byChildGen.get(cg).push(g);
   });
+  const geoms = [];
   byChildGen.forEach(list => {
     list.sort((a, b) => span(a)[0] - span(b)[0]);
     const laneEnds = [];
@@ -882,33 +951,54 @@ function familyLines(groups, includeFrames){
       const adjacent = parents.length === 2 &&
         parents[1].x - (parents[0].x + CARD_W) <= COUPLE_GAP + 6 &&
         parents[0].y === parents[1].y;
-      let d = "";
-      const dots = [];
-      const busXs = children.map(n => n.cx);
+      const dots = [], verticals = [], busXs = children.map(n => n.cx);
       if (parents.length === 1){
-        d += "M" + parents[0].cx + " " + (parents[0].y + CARD_H) + " V" + busY;
+        verticals.push([parents[0].cx, parents[0].y + CARD_H, busY]);
         busXs.push(parents[0].cx); dots.push([parents[0].cx, busY]);
       } else if (adjacent){
         const anchorX = (parents[0].cx + parents[1].cx) / 2;
-        d += "M" + anchorX + " " + parents[0].cy + " V" + busY;
+        verticals.push([anchorX, parents[0].cy, busY]);
         busXs.push(anchorX); dots.push([anchorX, busY]);
       } else {
         // 両親が隣り合わない場合は各親から下ろしてバスで結ぶ
         parents.forEach(par => {
-          d += " M" + par.cx + " " + (par.y + CARD_H) + " V" + busY;
+          verticals.push([par.cx, par.y + CARD_H, busY]);
           busXs.push(par.cx); dots.push([par.cx, busY]);
         });
       }
-      if (Math.max(...busXs) > Math.min(...busXs))
-        d += " M" + Math.min(...busXs) + " " + busY + " H" + Math.max(...busXs);
       children.forEach(ch => {
-        d += " M" + ch.cx + " " + busY + " V" + ch.y;
+        verticals.push([ch.cx, busY, ch.y]);
         dots.push([ch.cx, busY]);
       });
-      lines.push({ d, dots });
+      geoms.push({ busY, busLo: Math.min(...busXs), busHi: Math.max(...busXs),
+                   verticals, dots });
     });
   });
-  return lines;
+  // 他家族の縦線が横線を横切る箇所は切れ目を入れて読み取りやすくする
+  return geoms.map((g, gi) => {
+    let d = "";
+    g.verticals.forEach(([x, y1, y2]) => { d += " M" + x + " " + y1 + " V" + y2; });
+    if (g.busHi > g.busLo){
+      const ownXs = new Set(g.dots.map(dot => Math.round(dot[0])));
+      const crossings = [];
+      geoms.forEach((other, oi) => {
+        if (oi === gi) return;
+        other.verticals.forEach(([x, y1, y2]) => {
+          if (x > g.busLo + 3 && x < g.busHi - 3 &&
+              Math.min(y1, y2) < g.busY && Math.max(y1, y2) > g.busY &&
+              !ownXs.has(Math.round(x))) crossings.push(x);
+        });
+      });
+      crossings.sort((a, b) => a - b);
+      let cursor = g.busLo;
+      crossings.forEach(x => {
+        if (x - 5 > cursor) d += " M" + cursor + " " + g.busY + " H" + (x - 5);
+        cursor = Math.max(cursor, x + 5);
+      });
+      if (g.busHi > cursor) d += " M" + cursor + " " + g.busY + " H" + g.busHi;
+    }
+    return { d: d.trim(), dots: g.dots };
+  });
 }
 function spouseLines(units, includeFrames){
   const lines = [];
