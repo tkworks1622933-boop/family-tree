@@ -1758,6 +1758,24 @@ function fitView(){
   view.y = Math.max(16, (stage.height - h * k) / 2) - b.minY * k;
   applyView();
 }
+// クイズ開始時の表示: 全体フィットではなく中心人物（本人）にフォーカスする。
+// 横は中心人物＋両隣（きょうだい程度）の3カード分、縦は親の段〜子の段が
+// 見える範囲を目安に倍率を決め、中心人物を画面中央に置く。
+function quizFocusView(stageW, stageH, node){
+  const visibleW = CARD_W * 3 + GAP_X * 2 + 32;
+  const visibleH = ROW_H * 2 + CARD_H + 48;
+  const k = Math.max(0.15, Math.min(stageW / visibleW, stageH / visibleH, 1.4));
+  return { k, x: stageW / 2 - node.cx * k, y: stageH / 2 - node.cy * k };
+}
+function focusCenterView(centerId){
+  if (!layoutCache){ fitView(); return; }
+  const node = layoutCache.nodes.find(n => n.kind === "person" && n.personId === centerId);
+  if (!node){ fitView(); return; }
+  const stage = $("stage").getBoundingClientRect();
+  const v = quizFocusView(stage.width, stage.height, node);
+  view.k = v.k; view.x = v.x; view.y = v.y;
+  applyView();
+}
 function updateSelection(){
   // 選択変更だけなら配置を再計算せず枠線と下部バーだけ更新する
   document.querySelectorAll(".node[data-person]").forEach(g => {
@@ -2722,7 +2740,9 @@ function startQuiz(pattern){
   $("quizPatterns").style.display = "none";
   showQuizQuestion();
   render();
-  fitView();
+  // 開始時だけ中心人物にフォーカスする。次の問題では表示位置を維持し、
+  // 全体表示は「全体」ボタンで戻れる
+  focusCenterView(centerId);
 }
 function showQuizQuestion(){
   const q = quiz.questions[quiz.index];
@@ -2886,7 +2906,8 @@ if (typeof module !== "undefined" && module.exports){
                      displayText, cardModel, expandParentChildIds, deleteConfirmText, computeOrderKeys,
                      sampleFamily, quizPoolFromTree, quizPoolFromRelation,
                      generateQuizQuestions, quizExpandSteps, quizStep,
-                     birthOrderLabels, quizAnswerNames, QUIZ_TERM_GROUPS };
+                     birthOrderLabels, quizAnswerNames, QUIZ_TERM_GROUPS,
+                     quizFocusView };
 }
 </script>
 </body>
