@@ -1646,11 +1646,12 @@ function displayText(text, maxW, baseSize, minSize){
   if (t !== String(text)) t = t.slice(0, Math.max(1, t.length - 1)) + "…";
   return { text: t, fontSize: size };
 }
-function cardModel(node, map){
+function cardModel(node, map, labelOverride){
   const p = map.get(node.personId);
   const st = SIDE_STYLE[node.side] || SIDE_STYLE.neutral;
   const name = p && p.name && p.name.trim() ? p.name : "名前不明";
-  const chip = displayText(node.label, CARD_W - 24, 11, 8);
+  const chip = displayText(labelOverride != null ? labelOverride : node.label,
+                           CARD_W - 24, 11, 8);
   const chipW = Math.min(CARD_W - 8, Math.max(30, textWidth(chip.text, chip.fontSize) + 16));
   const nm = displayText(name, CARD_W - 14, 16, 11);
   return { st, label: chip.text, chipFont: chip.fontSize, chipW,
@@ -1684,13 +1685,26 @@ function render(){
     html += '<path d="' + l.d + '" fill="none" stroke="#8a7f6d" stroke-width="1.6"/>';
     l.dots.forEach(([x, y]) => { html += '<circle cx="' + x + '" cy="' + y + '" r="2.6" fill="#8a7f6d"/>'; });
   });
+  // 「続柄だけで出題」では続柄チップの代わりに出生順チップ（長男・次女など）を出す
+  const isRelationQuiz = appMode === "quiz" && quiz && quiz.pattern === "relation";
+  const birthLabels = isRelationQuiz ? birthOrderLabels(data.persons) : null;
   nodes.forEach(n => {
     const st = SIDE_STYLE[n.side] || SIDE_STYLE.neutral;
     if (n.kind === "person"){
-      const cm = cardModel(n, map);
       const sel = appMode !== "quiz" && n.personId === selectedId;
-      // クイズ中は続柄チップを隠す（中心人物の「本人」だけ表示）
-      const hideChip = appMode === "quiz" && n.personId !== data.centerId;
+      // クイズ中は続柄チップを隠す（中心人物の「本人」だけ表示）。
+      // 続柄だけモードでは代わりに出生順チップを表示する
+      let chipOverride = null, hideChip = false;
+      if (appMode === "quiz"){
+        if (isRelationQuiz){
+          const bl = birthLabels.get(n.personId);
+          if (n.personId === data.centerId)
+            chipOverride = bl ? "本人・" + bl : "本人";
+          else if (bl) chipOverride = bl;
+          else hideChip = true; // 親が不明で出生順が分からない人はチップなし
+        } else if (n.personId !== data.centerId) hideChip = true;
+      }
+      const cm = cardModel(n, map, chipOverride);
       let stroke = cm.st.border, strokeW = sel ? 3 : 1.6;
       if (appMode === "quiz" && quiz && quiz.answered && quiz.questions[quiz.index]){
         if (quiz.questions[quiz.index].answerIds.includes(n.personId)){
@@ -2278,6 +2292,27 @@ function sampleFamily(){
   return { persons, centerId: "s_center" };
 }
 
+// 出生順ラベル: きょうだい内の同性順位＋性別から「長男・次男・長女・次女…」を計算する。
+// ひとりっ子も最初の息子／娘として長男／長女と表示する。
+// 親が登録されていない人（配偶者や最上位世代）は順序が分からないため表示しない。
+function birthOrderLabels(persons){
+  const ranks = ["長", "次", "三", "四", "五", "六", "七", "八", "九", "十"];
+  const labels = new Map();
+  persons.forEach(p => {
+    if (!p.fatherId && !p.motherId) return;
+    if (p.gender !== "m" && p.gender !== "f") return;
+    if (p.birth == null || p.birth === "") return;
+    const sibs = persons.filter(q =>
+      q.gender === p.gender && q.birth != null && q.birth !== "" &&
+      ((p.fatherId && q.fatherId === p.fatherId) ||
+       (p.motherId && q.motherId === p.motherId)))
+      .sort((a, b) => Number(a.birth) - Number(b.birth));
+    const idx = sibs.findIndex(q => q.id === p.id);
+    if (idx < 0 || idx >= ranks.length) return;
+    labels.set(p.id, ranks[idx] + (p.gender === "m" ? "男" : "女"));
+  });
+  return labels;
+}
 function shuffle(arr, rng){
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--){
@@ -2339,6 +2374,15 @@ function quizExpandSteps(startId, steps, persons, ctx){
   let current = new Set([startId]);
   steps.forEach(step => {
     const next = new Set();
+    if (step.birthLabel){
+      // 出生順の歩: 図の中でその出生順チップを持つ人全員が起点になる
+      const labels = birthOrderLabels(persons);
+      persons.forEach(p => {
+        if (labels.get(p.id) === step.birthLabel) next.add(p.id);
+      });
+      current = next;
+      return;
+    }
     current.forEach(id => {
       persons.forEach(p => {
         if (p.id === id) return;
@@ -2350,17 +2394,30 @@ function quizExpandSteps(startId, steps, persons, ctx){
   });
   return [...current];
 }
-// 続柄だけで出題: 中心人物から続柄をたどる連鎖問題（例「姉の子供の祖父は？」）
+// 続柄だけで出題: 中心人物から続柄をたどる連鎖問題（例「姉の子供の祖父は？」）。
+// 出生順チップを起点にする問題（例「次男の子供は？」「長女の祖父は？」）も混ぜる。
+// 出生順の歩は「図の中でそのチップを持つ人」からたどるため、答えが複数いる場合は
+// どれをタップしても正解として扱う（答え3人までの問題だけ採用）。
 function quizPoolFromRelation(persons, centerId, rng){
   const ctx = makeCtx(persons);
   const pool = [], seen = new Set();
   const rand = rng || Math.random;
-  for (let attempt = 0; attempt < 600 && pool.length < 60; attempt++){
+  const birthLabels = birthOrderLabels(persons);
+  const birthLabelValues = [...new Set(birthLabels.values())];
+  for (let attempt = 0; attempt < 900 && pool.length < 60; attempt++){
     const len = rand() < 0.45 ? 2 : 3;
     let cur = centerId;
     const steps = [], visited = new Set([centerId]);
     let ok = true;
-    for (let i = 0; i < len; i++){
+    if (birthLabelValues.length && rand() < 0.45){
+      // 出生順を起点にする: そのチップを持つ人の1人を経路生成の起点にする
+      const label = birthLabelValues[Math.floor(rand() * birthLabelValues.length)];
+      const holders = persons.filter(p => birthLabels.get(p.id) === label);
+      cur = holders[Math.floor(rand() * holders.length)].id;
+      steps.push({ text: label, birthLabel: label });
+      visited.add(cur);
+    }
+    for (let i = steps.length; i < len; i++){
       const cands = quizNeighbors(cur, persons, ctx)
         .filter(n => !visited.has(n.id));
       if (!cands.length){ ok = false; break; }
@@ -2376,15 +2433,21 @@ function quizPoolFromRelation(persons, centerId, rng){
       .filter(id => id !== centerId);
     if (!answerIds.length || answerIds.length > 3) continue;
     seen.add(text);
-    pool.push({ text, answerIds });
+    pool.push({ text, answerIds, birthOrder: !!steps[0].birthLabel });
   }
   return pool;
 }
 function generateQuizQuestions(persons, centerId, pattern, count, rng){
+  const n = count || 10;
   const pool = pattern === "relation"
     ? quizPoolFromRelation(persons, centerId, rng)
     : quizPoolFromTree(persons, centerId);
-  return shuffle(pool, rng).slice(0, count || 10);
+  if (pattern !== "relation") return shuffle(pool, rng).slice(0, n);
+  // 出生順の問題があれば最低3問は混ぜる
+  const birth = shuffle(pool.filter(q => q.birthOrder), rng);
+  const rest = shuffle(pool.filter(q => !q.birthOrder), rng);
+  const picked = birth.slice(0, Math.min(3, birth.length, n));
+  return shuffle(picked.concat(rest, birth.slice(picked.length)), rng).slice(0, n);
 }
 
 function setMode(mode){
