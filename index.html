@@ -777,7 +777,12 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     const sps = spousesOf(p, map).filter(s => !paired.has(s.id));
     if (sps.length){
       const row = sps.length === 1
-        ? [p, sps[0]].sort((a, b) => (a.gender === "m" ? 0 : 1) - (b.gender === "m" ? 0 : 1))
+        ? [p, sps[0]].sort((a, b) => {
+            // 夫（父）左・妻（母）右。性別不明でも父/母の役割で決める
+            const rank = x => x.gender === "m" ||
+              persons.some(c => c.fatherId === x.id) ? 0 : 1;
+            return rank(a) - rank(b);
+          })
         : [sps[0], p, ...sps.slice(1)];
       makeUnit(row.map(x => personNode(x.id)));
       row.forEach(x => paired.add(x.id));
@@ -926,7 +931,13 @@ function layout(persons, centerId, showFrames, hiddenFrames){
        (2) 家族の近さ: 親アンカーと子ブロック中心のずれ=8/枚、
            きょうだいの過剰な広がり=4/枚
        (3) 線: 交差1つ=15、親子横ずれ（線の長さの代理）=0.6/枚
-       (4) 慣習: 夫が右=3、父方ブロックが母方より右=6/枚（ヒンジ）
+       (4) 慣習: 夫が右=3、父方ブロックが母方より右=6/枚（ヒンジ）。
+           ただし直系祖先の夫婦（両親・祖父母・曽祖父母等）は夫左・妻右を
+           硬い制約とし、左右反転の探索対象から外す（反転すると父方・
+           母方の塊がクロスして見えるため）。直系の父方/母方についても
+           父方平均が母方平均より右に来たら120/枚の強い罰点とし、
+           左に父方・右に母方が固まる配置を優先する（傍系は従来どおり
+           柔らかい希望）
        (5) 安定性: 前回配置の順位からのずれ=1.0/順位
            （人追加時に配置が大きく入れ替わらないため。直系の改善は
              これより十分大きく効くので、必要な入れ替えは妨げない）
@@ -1102,6 +1113,17 @@ function layout(persons, centerId, showFrames, hiddenFrames){
   });
   const patNodes = nodes.filter(n => n.kind === "person" && n.side === "paternal");
   const matNodes = nodes.filter(n => n.kind === "person" && n.side === "maternal");
+  // 直系祖先（両親・祖父母・曽祖父母等）。その夫婦ユニットは夫左・妻右で
+  // 固定し、左右反転の探索対象から外す（初期順序は夫婦ユニット作成時に
+  // 男性が左、親枠ユニットは父枠が左・母枠が右になっている）。
+  const ancestorIds = map.has(centerId)
+    ? new Set(ancestorDist(centerId, persons, ctx).keys()) : new Set();
+  const isDirectAncestorUnit = u => u.nodes.some(n =>
+    (n.kind === "person" && ancestorIds.has(n.personId)) ||
+    (n.kind === "parentFrame" && n.frame.existingParentId &&
+     ancestorIds.has(n.frame.existingParentId)));
+  const patDirectNodes = patNodes.filter(n => ancestorIds.has(n.personId));
+  const matDirectNodes = matNodes.filter(n => ancestorIds.has(n.personId));
   const layoutCost = (rows, flips, iterations) => {
     computePositions(rows, flips, iterations || 20);
     let cost = 0;
@@ -1139,14 +1161,26 @@ function layout(persons, centerId, showFrames, hiddenFrames){
         if ((a.anchor - b.anchor) * (a.childCx - b.childCx) < 0) cost += 15;
       }
     // (4) 慣習: 夫が右／父方ブロックが母方より右
+    // 直系祖先の夫婦は夫左・妻右が硬い制約（反転対象からも除外済みだが、
+    // 配置の入れ替えで崩れないよう大きな罰点でも守る）
     couplePairs.forEach(([male, female]) => {
-      if (cxOf(male) > cxOf(female)) cost += 3;
+      if (cxOf(male) > cxOf(female))
+        cost += (ancestorIds.has(male.personId) || ancestorIds.has(female.personId))
+          ? 100000 : 3;
     });
     const pat = patNodes, mat = matNodes;
     if (pat.length && mat.length){
       const patAvg = pat.reduce((s, n) => s + cxOf(n), 0) / pat.length;
       const matAvg = mat.reduce((s, n) => s + cxOf(n), 0) / mat.length;
       if (patAvg > matAvg) cost += 6 * (patAvg - matAvg) / CARD_W;
+    }
+    // 直系については父方左・母方右を強く優先（左に父方・右に母方が
+    // 固まる配置。きょうだい連続の大罰点よりは弱く、直系の近さと
+    // 同程度以上の重みで、塊のクロスを避ける）
+    if (patDirectNodes.length && matDirectNodes.length){
+      const patAvg = patDirectNodes.reduce((s, n) => s + cxOf(n), 0) / patDirectNodes.length;
+      const matAvg = matDirectNodes.reduce((s, n) => s + cxOf(n), 0) / matDirectNodes.length;
+      if (patAvg > matAvg) cost += 120 * (patAvg - matAvg) / CARD_W;
     }
     // (5) 安定性: 前回配置の順位からのずれ
     if (prevRanks.size){
@@ -1244,7 +1278,8 @@ function layout(persons, centerId, showFrames, hiddenFrames){
   const initialCost = layoutCost(rows, flips);
   let bestCost = initialCost, bestRows = null, bestFlips = null;
   const movableRows = gensSorted.filter(g => rows.get(g).length >= 2);
-  const flippable = units.filter(u => u.nodes.length >= 2);
+  // 直系祖先の夫婦ユニットは夫左・妻右で固定（反転対象から除外）
+  const flippable = units.filter(u => u.nodes.length >= 2 && !isDirectAncestorUnit(u));
   if (units.length >= 4 && (movableRows.length || flippable.length)){
     let seed = 0x9e3779b9;
     const rand = () => { // mulberry32（種固定で決定的）
