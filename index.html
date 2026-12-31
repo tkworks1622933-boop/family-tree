@@ -202,6 +202,8 @@ let state = { persons: [], centerId: null, showFrames: true };
 let selectedId = null;
 let view = { x: 0, y: 0, k: 1 };
 let layoutCache = null; // {nodes, units, groups, bounds}
+let prevLayoutRanks = {}; // 配置最適化の安定性評価用（前回のユニット順位）
+let layoutOptInfo = null; // 直近の配置最適化コスト {initialCost, bestCost}
 
 function uid(){ return "p" + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4); }
 function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -898,15 +900,35 @@ function layout(persons, centerId, showFrames){
     list.sort((a, b) => a.anchor - b.anchor || a.frameLast - b.frameLast || a.orderKey - b.orderKey);
     list.forEach((u, i) => { u.rank = i; });
   });
-  byGen.forEach(list => {
-    let x = 0;
-    list.forEach(u => { u.center = x + u.width / 2; u.desired = u.center; x += u.width + GAP_X; });
+  /* ---------- 優先度付き配置最適化 ----------
+     従来は順序キー（父方左・母方右を硬いルール）で並びを固定していたため、
+     親のいとこが多いと直系（親・祖父母）が中心から離れてしまった。
+     ここでは並び順そのものを探索対象にし、コスト関数で評価する。
+     硬い制約（世代の行・夫婦隣接・重なりなし・家族単位の線分離）は
+     ユニット単位で動かすことで構造的に守り、以下は柔らかい希望として
+     重み付けする（重み比＝優先順位）:
+       (1) 直系の近さ: 親・子=100、祖父母・孫=60、曽祖父母・曽孫=35…
+           カード1枚分近づく価値が慣習違反（下記3点）より遥かに大きい
+       (2) 家族の近さ: 親アンカーと子ブロック中心のずれ=8/枚、
+           きょうだいの過剰な広がり=4/枚
+       (3) 線: 交差1つ=15、親子横ずれ（線の長さの代理）=0.6/枚
+       (4) 慣習: 夫が右=3、父方ブロックが母方より右=6/枚（ヒンジ）
+       (5) 安定性: 前回配置の順位からのずれ=1.0/順位
+           （人追加時に配置が大きく入れ替わらないため。直系の改善は
+             これより十分大きく効くので、必要な入れ替えは妨げない）
+     探索は山登り＋焼きなまし。乱数は種固定で決定的。 */
+  units.forEach(u => {
+    u.key = u.nodes.map(n => n.id).sort().join("|");
+    u.nodes.forEach((n, i) => {
+      n.unitIndex = i;
+      n.offsetCx = -u.width / 2 + i * (CARD_W + COUPLE_GAP) + CARD_W / 2;
+    });
   });
-  // ノード中心のユニット中心からのずれ（夫婦ユニット内の左/右など）
-  units.forEach(u => u.nodes.forEach((n, i) => {
-    n.offsetCx = -u.width / 2 + i * (CARD_W + COUPLE_GAP) + CARD_W / 2;
-  }));
-  const nodeCx = n => n.unit.center + n.offsetCx;
+  const groupList = [...groups.values()].filter(g => g.parentNodes.length && g.childNodes.length);
+  groupList.forEach(g => {
+    g.childUnits = [...new Set(g.childNodes.map(n => n.unit))];
+    g.parentUnits = [...new Set(g.parentNodes.map(n => n.unit))];
+  });
   const placeRow = (list) => {
     // 順序と最小間隔を守りながら、希望位置への二乗誤差が最小になる配置
     // （間隔制約を引いて単調回帰＝PAVAで解く）。行が詰まっていても
@@ -935,15 +957,23 @@ function layout(persons, centerId, showFrames){
         list[idx].center = z + offsets[idx];
     });
   };
+  // flips: ユニット内を左右反転するユニットの集合（夫婦の左右入れ替え等）
+  const evalCx = (n, flips) => {
+    if (!flips.has(n.unit)) return n.unit.center + n.offsetCx;
+    const len = n.unit.nodes.length;
+    return n.unit.center - n.unit.width / 2 +
+      (len - 1 - n.unitIndex) * (CARD_W + COUPLE_GAP) + CARD_W / 2;
+  };
   // 家族グループごとに「親アンカー（単独親の中心／夫婦の中点）と
   // 子ブロックの中心」を揃える。子が1人（追加枠のみ含む）なら
   // 親の真下に来て線は直線になり、複数ならブロック中心が揃う。
-  const groupList = [...groups.values()].filter(g => g.parentNodes.length && g.childNodes.length);
-  for (let iter = 0; iter < 160; iter++){
-    let maxShift = 0;
-    const order = iter % 2 === 0 ? gensSorted : [...gensSorted].reverse();
-    order.forEach(g => {
-      const list = byGen.get(g);
+  const computePositions = (rows, flips, iterations) => {
+    rows.forEach(list => {
+      let x = 0;
+      list.forEach(u => { u.center = x + u.width / 2; u.desired = u.center; x += u.width + GAP_X; });
+    });
+    for (let iter = 0; iter < iterations; iter++){
+      let maxShift = 0;
       const contrib = new Map(); // unit -> {sum, weight}
       const addContrib = (unit, shift, weight) => {
         if (!contrib.has(unit)) contrib.set(unit, { sum: 0, weight: 0 });
@@ -951,25 +981,201 @@ function layout(persons, centerId, showFrames){
         c.sum += shift * weight; c.weight += weight;
       };
       groupList.forEach(grp => {
-        const anchor = grp.parentNodes.reduce((s, n) => s + nodeCx(n), 0) / grp.parentNodes.length;
-        const xs = grp.childNodes.map(nodeCx);
+        const anchor = grp.parentNodes.reduce((sum, n) => sum + evalCx(n, flips), 0) / grp.parentNodes.length;
+        const xs = grp.childNodes.map(n => evalCx(n, flips));
         const blockCenter = (Math.min(...xs) + Math.max(...xs)) / 2;
         const shift = anchor - blockCenter;
         maxShift = Math.max(maxShift, Math.abs(shift));
         if (Math.abs(shift) < 0.01) return;
         // 子側は親の真下へ、親側は子ブロックへ寄せる（子側をやや強く）
-        [...new Set(grp.childNodes.map(n => n.unit))].forEach(u => addContrib(u, shift, 1));
-        [...new Set(grp.parentNodes.map(n => n.unit))].forEach(u => addContrib(u, -shift, 0.8));
+        grp.childUnits.forEach(u => addContrib(u, shift, 1));
+        grp.parentUnits.forEach(u => addContrib(u, -shift, 0.8));
       });
-      list.forEach(u => {
-        const c = contrib.get(u);
-        // 現在位置への弱い錨で振動を抑える
-        u.desired = c ? u.center + c.sum / (c.weight + 0.05) : u.center;
+      rows.forEach(list => {
+        list.forEach(u => {
+          const c = contrib.get(u);
+          // 現在位置への弱い錨で振動を抑える
+          u.desired = c ? u.center + c.sum / (c.weight + 0.05) : u.center;
+        });
+        placeRow(list);
       });
-      placeRow(list);
+      if (maxShift < 0.5) break; // 揃ったら終了
+    }
+  };
+  // 直系の重み（中心人物の祖先・子孫。距離が近いほど重い）
+  const directWeight = new Map();
+  if (map.has(centerId)){
+    const wByDist = d => d === 1 ? 100 : d === 2 ? 60 : d === 3 ? 35 : d === 4 ? 20 : 10;
+    ancestorDist(centerId, persons, ctx).forEach((d, id) => directWeight.set(id, wByDist(d)));
+    descendantDist(centerId, persons, ctx).forEach((d, id) =>
+      directWeight.set(id, Math.max(directWeight.get(id) || 0, wByDist(d))));
+    spousesOf(map.get(centerId), map).forEach(sp => {
+      if (!directWeight.has(sp.id)) directWeight.set(sp.id, 40);
     });
-    if (maxShift < 0.5) break; // 揃ったら終了
   }
+  const centerNode = personNode(centerId);
+  const prevRanks = prevLayoutRanks[showFrames ? "frames" : "plain"] || new Map();
+  const directNodes = nodes
+    .filter(n => n.kind === "person" && directWeight.has(n.personId))
+    .map(n => ({ node: n, w: directWeight.get(n.personId) }));
+  const couplePairs = [];
+  units.forEach(u => {
+    const ps = u.nodes.filter(n => n.kind === "person");
+    if (ps.length >= 2){
+      const male = ps.find(n => (map.get(n.personId) || {}).gender === "m");
+      const female = ps.find(n => (map.get(n.personId) || {}).gender === "f");
+      if (male && female) couplePairs.push([male, female]);
+    }
+  });
+  const patNodes = nodes.filter(n => n.kind === "person" && n.side === "paternal");
+  const matNodes = nodes.filter(n => n.kind === "person" && n.side === "maternal");
+  const layoutCost = (rows, flips) => {
+    computePositions(rows, flips, 20);
+    let cost = 0;
+    const cxOf = n => evalCx(n, flips);
+    // (1) 直系の近さ
+    if (centerNode){
+      const ccx = cxOf(centerNode);
+      directNodes.forEach(({ node, w }) => {
+        cost += w * Math.abs(cxOf(node) - ccx) / CARD_W;
+      });
+    }
+    // (2)(3) 家族の近さ・線
+    const edges = []; // {anchor, childCx, group}
+    groupList.forEach((grp, gi) => {
+      const anchor = grp.parentNodes.reduce((s, n) => s + cxOf(n), 0) / grp.parentNodes.length;
+      const xs = grp.childNodes.map(cxOf);
+      const blockCenter = (Math.min(...xs) + Math.max(...xs)) / 2;
+      cost += 8 * Math.abs(anchor - blockCenter) / CARD_W;
+      const span = Math.max(...xs) - Math.min(...xs);
+      const minSpan = (grp.childNodes.length - 1) * (CARD_W + GAP_X);
+      if (span > minSpan) cost += 4 * (span - minSpan) / CARD_W;
+      grp.childNodes.forEach(n => {
+        cost += 0.6 * Math.abs(cxOf(n) - anchor) / CARD_W;
+        edges.push({ anchor, childCx: cxOf(n), group: gi, gen: n.gen });
+      });
+    });
+    for (let i = 0; i < edges.length; i++)
+      for (let j = i + 1; j < edges.length; j++){
+        const a = edges[i], b = edges[j];
+        if (a.group === b.group || a.gen !== b.gen) continue;
+        if ((a.anchor - b.anchor) * (a.childCx - b.childCx) < 0) cost += 15;
+      }
+    // (4) 慣習: 夫が右／父方ブロックが母方より右
+    couplePairs.forEach(([male, female]) => {
+      if (cxOf(male) > cxOf(female)) cost += 3;
+    });
+    const pat = patNodes, mat = matNodes;
+    if (pat.length && mat.length){
+      const patAvg = pat.reduce((s, n) => s + cxOf(n), 0) / pat.length;
+      const matAvg = mat.reduce((s, n) => s + cxOf(n), 0) / mat.length;
+      if (patAvg > matAvg) cost += 6 * (patAvg - matAvg) / CARD_W;
+    }
+    // (5) 安定性: 前回配置の順位からのずれ
+    if (prevRanks.size){
+      rows.forEach(list => list.forEach((u, i) => {
+        const prev = prevRanks.get(u.key);
+        if (prev) cost += 1.0 * Math.abs(i - prev.rank * (list.length - 1) / Math.max(1, prev.rowLen - 1));
+      }));
+    }
+    return cost;
+  };
+  // 探索: 行内のユニット移動・入れ替えとユニット内反転を焼きなましで試す
+  let rows = new Map([...byGen.entries()].map(([g, list]) => [g, [...list]]));
+  if (prevRanks.size){
+    rows.forEach(list => {
+      const known = list.filter(u => prevRanks.has(u.key))
+        .sort((a, b) => prevRanks.get(a.key).rank - prevRanks.get(b.key).rank);
+      const fresh = list.filter(u => !prevRanks.has(u.key));
+      fresh.forEach(u => {
+        const at = known.findIndex(k => k.orderKey > u.orderKey);
+        if (at < 0) known.push(u); else known.splice(at, 0, u);
+      });
+      list.length = 0; list.push(...known);
+    });
+  }
+  let flips = new Set();
+  const initialCost = layoutCost(rows, flips);
+  let bestCost = initialCost, bestRows = null, bestFlips = null;
+  const movableRows = gensSorted.filter(g => rows.get(g).length >= 2);
+  const flippable = units.filter(u => u.nodes.length >= 2);
+  if (units.length >= 4 && (movableRows.length || flippable.length)){
+    let seed = 0x9e3779b9;
+    const rand = () => { // mulberry32（種固定で決定的）
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const trials = units.length <= 25 ? 800 : units.length <= 45 ? 900 : units.length <= 70 ? 600 : 350;
+    let curCost = initialCost;
+    const snapshot = () => ({
+      rows: new Map([...rows.entries()].map(([g, list]) => [g, [...list]])),
+      flips: new Set(flips)
+    });
+    bestRows = snapshot().rows; bestFlips = new Set(flips);
+    for (let t = 0; t < trials; t++){
+      const t0 = Math.max(8, initialCost * 0.01);
+      const temp = t0 * Math.pow(0.5 / t0, t / trials);
+      // 変更を1つ適用し、棄却されたら戻せるよう記録する
+      let undo = null;
+      if (flippable.length && rand() < 0.15){
+        const u = flippable[Math.floor(rand() * flippable.length)];
+        if (flips.has(u)) flips.delete(u); else flips.add(u);
+        undo = () => { if (flips.has(u)) flips.delete(u); else flips.add(u); };
+      } else if (movableRows.length){
+        const g = movableRows[Math.floor(rand() * movableRows.length)];
+        const list = rows.get(g);
+        const i = Math.floor(rand() * list.length);
+        let j = Math.floor(rand() * list.length);
+        if (i === j) j = (j + 1) % list.length;
+        const moveKind = rand();
+        if (moveKind < 0.3 && list.length >= 4){
+          // 連続ブロック（家族単位）を別の位置へ移転
+          const len = 2 + Math.floor(rand() * Math.min(4, list.length - 2));
+          const from = Math.floor(rand() * (list.length - len + 1));
+          const block = list.splice(from, len);
+          const to = Math.floor(rand() * (list.length + 1));
+          list.splice(to, 0, ...block);
+          undo = () => { list.splice(to, len); list.splice(from, 0, ...block); };
+        } else if (moveKind < 0.65){
+          [list[i], list[j]] = [list[j], list[i]];
+          undo = () => { [list[i], list[j]] = [list[j], list[i]]; };
+        } else {
+          const [moved] = list.splice(i, 1);
+          list.splice(j, 0, moved);
+          undo = () => { list.splice(j, 1); list.splice(i, 0, moved); };
+        }
+      } else break;
+      const newCost = layoutCost(rows, flips);
+      const delta = newCost - curCost;
+      if (delta <= 0 || rand() < Math.exp(-delta / temp)){
+        curCost = newCost;
+        if (newCost < bestCost){
+          bestCost = newCost;
+          const snap = snapshot();
+          bestRows = snap.rows; bestFlips = snap.flips;
+        }
+      } else undo();
+    }
+    rows = bestRows; flips = bestFlips;
+  }
+  // 最良配置を適用（反転ユニットはノード順を実際に逆転させる）
+  flips.forEach(u => u.nodes.reverse());
+  units.forEach(u => u.nodes.forEach((n, i) => {
+    n.unitIndex = i;
+    n.offsetCx = -u.width / 2 + i * (CARD_W + COUPLE_GAP) + CARD_W / 2;
+  }));
+  rows.forEach((list, g) => {
+    byGen.set(g, list);
+    list.forEach((u, i) => { u.rank = i; });
+  });
+  computePositions(rows, new Set(), 160);
+  // 次回配置の安定性評価用に順位を覚える（メモリ保持のみ）
+  const rankMap = new Map();
+  rows.forEach(list => list.forEach((u, i) => rankMap.set(u.key, { rank: i, rowLen: list.length })));
+  prevLayoutRanks[showFrames ? "frames" : "plain"] = rankMap;
+  layoutOptInfo = { initialCost, bestCost };
   // ノード座標
   const minGen = gensSorted.length ? gensSorted[0] : 0;
   units.forEach(u => {
@@ -987,7 +1193,7 @@ function layout(persons, centerId, showFrames){
   });
   if (!nodes.length){ minX = 0; maxX = 0; }
   nodes.forEach(n => { n.x -= minX; n.cx -= minX; });
-  return { nodes, units, groups: [...groups.values()], ctx,
+  return { nodes, units, groups: [...groups.values()], ctx, opt: layoutOptInfo,
            bounds: { minX: 0, maxX: maxX - minX, minY: 0, maxY } };
 }
 
