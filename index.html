@@ -41,7 +41,8 @@
   .switch input:checked + .track{background:var(--accent);}
   .switch input:checked + .track::after{left:23px;}
 
-  #stage{flex:1; position:relative; overflow:hidden; touch-action:none;}
+  #stage{flex:1; position:relative; overflow:hidden; touch-action:none;
+    -webkit-touch-callout:none; user-select:none; -webkit-user-select:none;}
   #stage svg{position:absolute; inset:0; width:100%; height:100%; display:block;}
   .node{cursor:pointer;}
   .node text{pointer-events:none; user-select:none;}
@@ -102,6 +103,11 @@
     position:fixed; left:50%; bottom:90px; transform:translateX(-50%);
     background:rgba(40,36,28,.9); color:#fff; font-size:13px;
     padding:9px 16px; border-radius:999px; z-index:30; display:none; white-space:nowrap;
+    align-items:center; gap:12px;
+  }
+  #toast button{
+    background:none; border:none; color:#ffd98a; font-size:13px; font-weight:700;
+    padding:2px 2px; cursor:pointer;
   }
 </style>
 </head>
@@ -198,7 +204,7 @@
 const STORAGE_KEY = "family-tree-pages-v1";
 const CARD_W = 124, CARD_H = 66, GAP_X = 26, ROW_H = 122, COUPLE_GAP = 14;
 
-let state = { persons: [], centerId: null, showFrames: true };
+let state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [] };
 let selectedId = null;
 let view = { x: 0, y: 0, k: 1 };
 let layoutCache = null; // {nodes, units, groups, bounds}
@@ -499,7 +505,7 @@ function hypotheticalLabel(makeTemp, persons, centerId, genders){
   });
   return labels.length === 1 || labels[0] === labels[1] ? labels[0] : labels[0] + "・" + labels[1];
 }
-function buildDisplay(persons, centerId, showFrames, ctx){
+function buildDisplay(persons, centerId, showFrames, ctx, hiddenFrames){
   ctx = ctx || makeCtx(persons);
   const map = ctx.map;
   const gen = generations(persons, centerId, ctx);
@@ -575,7 +581,9 @@ function buildDisplay(persons, centerId, showFrames, ctx){
       });
     }
   }
-  return { nodes: nodes.concat(frames), gen, side, ctx };
+  // 長押しで消した枠（いないと分かっている関係）は出さない
+  const hidden = new Set(hiddenFrames || []);
+  return { nodes: nodes.concat(frames.filter(f => !hidden.has(f.id))), gen, side, ctx };
 }
 function parentSlots(parents){
   // 親リストを父スロット/母スロットに割り当てる（性別優先）
@@ -720,10 +728,10 @@ function computeOrderKeys(persons, centerId, ctx){
 }
 
 /* ---------- 配置 ---------- */
-function layout(persons, centerId, showFrames){
+function layout(persons, centerId, showFrames, hiddenFrames){
   const ctx = makeCtx(persons);
   const map = ctx.map;
-  const { nodes } = buildDisplay(persons, centerId, showFrames, ctx);
+  const { nodes } = buildDisplay(persons, centerId, showFrames, ctx, hiddenFrames);
   const orderKeys = computeOrderKeys(persons, centerId, ctx);
   nodes.forEach(n => {
     if (n.kind === "person") n.orderKey = orderKeys.get(n.personId) ?? 0;
@@ -1340,7 +1348,10 @@ function normalizeState(data){
         person.seniorityRef = uncleRefId(person, centerId, persons, ctx);
     });
   }
-  return { persons, centerId, showFrames: data.showFrames !== false };
+  const hiddenFrames = Array.isArray(data.hiddenFrames)
+    ? [...new Set(data.hiddenFrames.filter(id => typeof id === "string" && id.startsWith("f:")))]
+    : [];
+  return { persons, centerId, showFrames: data.showFrames !== false, hiddenFrames };
 }
 function save(){
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); return true; }
@@ -1354,7 +1365,7 @@ function load(){
   } catch (e) {
     // 破損データを上書きで失わないよう別キーに退避してから開始する
     try { if (raw) localStorage.setItem(STORAGE_KEY + ":broken", raw); } catch (e2) {}
-    state = { persons: [], centerId: null, showFrames: true };
+    state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [] };
     setTimeout(() => toast("保存データを読み込めなかったため退避しました"), 0);
   }
 }
@@ -1396,7 +1407,7 @@ function render(){
   $("frameToggleLabel").textContent = state.showFrames ? "表示" : "非表示";
   const vp = $("viewport");
   if (!hasCenter){ vp.innerHTML = ""; layoutCache = null; updateBar(); return; }
-  layoutCache = layout(state.persons, state.centerId, state.showFrames);
+  layoutCache = layout(state.persons, state.centerId, state.showFrames, state.hiddenFrames);
   const { nodes, units, groups } = layoutCache;
   const map = layoutCache.ctx.map;
   let html = "";
@@ -1462,11 +1473,38 @@ function updateBar(){
   relEl.textContent = rel;
   relEl.style.background = (SIDE_STYLE[side] || SIDE_STYLE.neutral).chip;
 }
-function toast(msg){
+function toast(msg, action){
   const t = $("toast");
-  t.textContent = msg; t.style.display = "block";
+  t.innerHTML = "";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  t.appendChild(span);
+  if (action){
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = action.label;
+    btn.addEventListener("click", () => {
+      clearTimeout(t._timer);
+      t.style.display = "none";
+      action.fn();
+    });
+    t.appendChild(btn);
+  }
+  t.style.display = "flex";
   clearTimeout(t._timer);
-  t._timer = setTimeout(() => { t.style.display = "none"; }, 2200);
+  t._timer = setTimeout(() => { t.style.display = "none"; }, action ? 5000 : 2200);
+}
+function hideFrame(frameId){
+  // 長押しで消した枠。復活UIは置かない（人物を選べば下部バーから登録できる）。
+  // 誤操作対策として直後だけトーストの「戻す」で取り消せる。
+  if (!state.hiddenFrames.includes(frameId)) state.hiddenFrames.push(frameId);
+  save();
+  render();
+  toast("枠を消しました", { label: "戻す", fn: () => {
+    state.hiddenFrames = state.hiddenFrames.filter(id => id !== frameId);
+    save();
+    render();
+  }});
 }
 
 /* ---------- フォーム ---------- */
@@ -1831,15 +1869,34 @@ function initInteractions(){
   const pointers = new Map();
   let dragMoved = false, lastPinchDist = 0, lastMid = null;
   let start = null, downNode = null;
+  let longPressTimer = null, longPressFired = false;
+  const cancelLongPress = () => {
+    if (longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
+  };
+  stage.addEventListener("contextmenu", e => e.preventDefault());
   stage.addEventListener("pointerdown", e => {
     if (e.target.closest && e.target.closest("#empty")) return;
     if (!pointers.size){
       start = { x: e.clientX, y: e.clientY };
       dragMoved = false;
+      longPressFired = false;
       // setPointerCapture 後は pointerup の target が stage になるため対象を覚えておく
       downNode = e.target.closest ? e.target.closest(".node") : null;
+      // 追加入力枠の長押し（500ms）で枠を消す。人物カードは対象外
+      if (downNode && downNode.dataset.frame){
+        const frameId = downNode.dataset.frame;
+        cancelLongPress();
+        longPressTimer = setTimeout(() => {
+          longPressTimer = null;
+          longPressFired = true;
+          dragMoved = true; // 直後の click でフォームを開かない
+          if (navigator.vibrate) navigator.vibrate(10);
+          hideFrame(frameId);
+        }, 500);
+      }
     } else {
       dragMoved = true; // 2本指はタップ扱いにしない
+      cancelLongPress(); // ピンチに移行したら長押しはキャンセル
     }
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1850,7 +1907,10 @@ function initInteractions(){
     const prev = pointers.get(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1){
-      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) dragMoved = true;
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8){
+        dragMoved = true;
+        cancelLongPress(); // ドラッグに移行したら長押しはキャンセル
+      }
       if (dragMoved){
         view.x += e.clientX - prev.x;
         view.y += e.clientY - prev.y;
@@ -1858,6 +1918,7 @@ function initInteractions(){
       }
     } else if (pointers.size === 2){
       dragMoved = true;
+      cancelLongPress();
       const pts = [...pointers.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
@@ -1870,6 +1931,7 @@ function initInteractions(){
     }
   });
   const endPointer = e => {
+    cancelLongPress();
     pointers.delete(e.pointerId);
     lastPinchDist = 0; lastMid = null;
   };
@@ -1877,6 +1939,7 @@ function initInteractions(){
   stage.addEventListener("pointercancel", e => { dragMoved = true; endPointer(e); });
   // フォームを開く処理は click で行う（pointerup で開くと直後の click で閉じてしまう）
   stage.addEventListener("click", e => {
+    if (longPressFired){ longPressFired = false; downNode = null; return; }
     if (dragMoved) return;
     if (e.target.closest && e.target.closest("#empty")) return;
     const g = downNode; downNode = null;
