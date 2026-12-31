@@ -913,8 +913,14 @@ function layout(persons, centerId, showFrames, hiddenFrames){
      親のいとこが多いと直系（親・祖父母）が中心から離れてしまった。
      ここでは並び順そのものを探索対象にし、コスト関数で評価する。
      硬い制約（世代の行・夫婦隣接・重なりなし・家族単位の線分離）は
-     ユニット単位で動かすことで構造的に守り、以下は柔らかい希望として
-     重み付けする（重み比＝優先順位）:
+     ユニット単位で動かすことで構造的に守る。加えて最優先の制約として
+       (0) きょうだいの連続: 同じ親を持つきょうだい（配偶者ユニット・
+           子追加枠含む）の間に無関係な人物・別家族の人物を入れない。
+           間に1ユニット入るごとに100000点の罰点（直系の近さより優先。
+           クロス自体は許容するが、きょうだいが離れる配置は避ける）。
+           探索前にきょうだいブロックをまとめて移す修復を行い、
+           焼きなましでもブロック移転を試すことで実現する。
+     以下は柔らかい希望として重み付けする（重み比＝優先順位）:
        (1) 直系の近さ: 親・子=100、祖父母・孫=60、曽祖父母・曽孫=35…
            カード1枚分近づく価値が慣習違反（下記3点）より遥かに大きい
        (2) 家族の近さ: 親アンカーと子ブロック中心のずれ=8/枚、
@@ -937,6 +943,65 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     g.childUnits = [...new Set(g.childNodes.map(n => n.unit))];
     g.parentUnits = [...new Set(g.parentNodes.map(n => n.unit))];
   });
+  // きょうだいグループ（連続配置の対象）: 同じ親を持つ子同士を
+  // union-findでつなぐ（片親が同じ半きょうだいの連鎖も1グループ）。
+  // ユニット単位で見るため、配偶者ユニットも一員として数える。
+  // 子追加枠は、既存のきょうだいがいる場合そのグループの一員。
+  const sibParent = new Map(persons.map(p => [p.id, p.id]));
+  const sibFind = x => sibParent.get(x) === x ? x
+    : sibParent.set(x, sibFind(sibParent.get(x))).get(x);
+  const childrenByParent = new Map();
+  persons.forEach(p => {
+    [p.fatherId, p.motherId].forEach(pid => {
+      if (!pid || !map.has(pid)) return;
+      if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+      childrenByParent.get(pid).push(p.id);
+    });
+  });
+  childrenByParent.forEach(ids => {
+    for (let i = 1; i < ids.length; i++)
+      sibParent.set(sibFind(ids[i]), sibFind(ids[0]));
+  });
+  const siblingGroups = []; // {gen, units:Set}
+  {
+    const byCompGen = new Map(); // root|gen -> Set(unit)
+    const addSibUnit = (root, unit) => {
+      const key = root + "|" + unit.gen;
+      if (!byCompGen.has(key)) byCompGen.set(key, new Set());
+      byCompGen.get(key).add(unit);
+    };
+    persons.forEach(p => {
+      const node = personNode(p.id);
+      if (node) addSibUnit(sibFind(p.id), node.unit);
+    });
+    nodes.filter(n => n.kind === "childFrame").forEach(n => {
+      const roots = new Set();
+      n.frame.parentIds.forEach(pid =>
+        childrenOf(pid, persons, ctx).forEach(ch => roots.add(sibFind(ch.id))));
+      roots.forEach(root => addSibUnit(root, n.unit));
+    });
+    byCompGen.forEach((unitSet, key) => {
+      if (unitSet.size >= 2)
+        siblingGroups.push({ gen: Number(key.split("|")[1]), units: unitSet });
+    });
+  }
+  const SIBLING_INTRUDER_PENALTY = 100000;
+  // きょうだいの間に割り込んだ無関係ユニットの数（グループごと）
+  const siblingViolations = (rows) => {
+    const pos = new Map();
+    rows.forEach(list => list.forEach((u, i) => pos.set(u, i)));
+    const result = [];
+    siblingGroups.forEach(grp => {
+      const list = rows.get(grp.gen);
+      if (!list) return;
+      const idx = [...grp.units].map(u => pos.get(u))
+        .filter(v => v != null).sort((a, b) => a - b);
+      if (idx.length < 2) return;
+      const intruders = (idx[idx.length - 1] - idx[0] + 1) - idx.length;
+      if (intruders > 0) result.push({ grp, intruders });
+    });
+    return result;
+  };
   const placeRow = (list) => {
     // 順序と最小間隔を守りながら、希望位置への二乗誤差が最小になる配置
     // （間隔制約を引いて単調回帰＝PAVAで解く）。行が詰まっていても
@@ -1037,10 +1102,14 @@ function layout(persons, centerId, showFrames, hiddenFrames){
   });
   const patNodes = nodes.filter(n => n.kind === "person" && n.side === "paternal");
   const matNodes = nodes.filter(n => n.kind === "person" && n.side === "maternal");
-  const layoutCost = (rows, flips) => {
-    computePositions(rows, flips, 20);
+  const layoutCost = (rows, flips, iterations) => {
+    computePositions(rows, flips, iterations || 20);
     let cost = 0;
     const cxOf = n => evalCx(n, flips);
+    // (0) きょうだいの連続（最優先の制約。割り込み1ユニットごとに大罰点）
+    siblingViolations(rows).forEach(v => {
+      cost += SIBLING_INTRUDER_PENALTY * v.intruders;
+    });
     // (1) 直系の近さ
     if (centerNode){
       const ccx = cxOf(centerNode);
@@ -1088,6 +1157,74 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     }
     return cost;
   };
+  // きょうだいブロック修復: 割り込まれているきょうだいグループを
+  // 連続ブロックとして抜き出し、総コストが最小になる位置へ入れ直す。
+  // グループが重なり合う場合（夫婦ユニットが2グループに属する等）は
+  // 1つ直すと他が崩れることがあるため、改善する手だけを繰り返し適用する。
+  const repairSiblingBlocks = (rows, flips) => {
+    const totalIntruders = () => siblingViolations(rows)
+      .reduce((sum, v) => sum + v.intruders, 0);
+    for (let iter = 0; iter < 40; iter++){
+      const violations = siblingViolations(rows)
+        .sort((a, b) => b.intruders - a.intruders);
+      if (!violations.length) break;
+      const currentIntruders = violations
+        .reduce((sum, v) => sum + v.intruders, 0);
+      // まず割り込み数だけを安く判定して候補を絞り（幾何コストの
+      // 計算は重いため）、最小の割り込み数になる候補だけを
+      // 総コストで比較する。割り込みが減る手がなければ終了
+      // （残りは焼きなましのブロック移転に任せる）。
+      const candidates = []; // {gen, list, intruders}
+      violations.slice(0, 4).forEach(({ grp }) => {
+        const list = rows.get(grp.gen);
+        if (!list) return;
+        const members = list.filter(u => grp.units.has(u));
+        if (members.length < 2) return;
+        const rest = list.filter(u => !grp.units.has(u));
+        const orders = [members];
+        const byKey = [...members].sort((a, b) => a.orderKey - b.orderKey);
+        if (byKey.some((u, i) => u !== members[i])) orders.push(byKey);
+        // 挿入位置の候補（行が長い場合は間引く）
+        let positions = rest.map((_, i) => i).concat(rest.length);
+        if (positions.length > 25){
+          const keep = new Set([0, rest.length]);
+          const memberIdx = members.map(u => list.indexOf(u));
+          const lo = Math.min(...memberIdx), hi = Math.max(...memberIdx);
+          positions.forEach(p => {
+            if (p % 4 === 0 || (p >= lo - 2 && p <= hi + 2)) keep.add(p);
+          });
+          positions = [...keep].sort((a, b) => a - b);
+        }
+        orders.forEach(order => {
+          positions.forEach(at => {
+            const candidate = [...rest.slice(0, at), ...order, ...rest.slice(at)];
+            if (candidate.every((u, i) => u === list[i])) return;
+            rows.set(grp.gen, candidate);
+            const intruders = totalIntruders();
+            if (intruders < currentIntruders)
+              candidates.push({ gen: grp.gen, list: candidate, intruders });
+          });
+        });
+        rows.set(grp.gen, list);
+      });
+      if (!candidates.length) break;
+      const minIntruders = Math.min(...candidates.map(c => c.intruders));
+      let pool = candidates.filter(c => c.intruders === minIntruders);
+      if (pool.length > 40){ // 位置の偏りが出ないよう等間隔に間引く
+        const stride = pool.length / 40;
+        pool = Array.from({ length: 40 }, (_, i) => pool[Math.floor(i * stride)]);
+      }
+      let best = null;
+      pool.forEach(cand => {
+        const original = rows.get(cand.gen);
+        rows.set(cand.gen, cand.list);
+        const cost = layoutCost(rows, flips, 8);
+        rows.set(cand.gen, original);
+        if (!best || cost < best.cost) best = { ...cand, cost };
+      });
+      rows.set(best.gen, best.list);
+    }
+  };
   // 探索: 行内のユニット移動・入れ替えとユニット内反転を焼きなましで試す
   let rows = new Map([...byGen.entries()].map(([g, list]) => [g, [...list]]));
   if (prevRanks.size){
@@ -1103,6 +1240,7 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     });
   }
   let flips = new Set();
+  repairSiblingBlocks(rows, flips);
   const initialCost = layoutCost(rows, flips);
   let bestCost = initialCost, bestRows = null, bestFlips = null;
   const movableRows = gensSorted.filter(g => rows.get(g).length >= 2);
@@ -1123,15 +1261,31 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     });
     bestRows = snapshot().rows; bestFlips = new Set(flips);
     for (let t = 0; t < trials; t++){
-      const t0 = Math.max(8, initialCost * 0.01);
+      // 温度に上限を付ける: きょうだい連続の大罰点で温度が跳ね上がり、
+      // 割り込みを生む手をランダムに受け入れてしまうのを防ぐ
+      const t0 = Math.min(60, Math.max(8, initialCost * 0.01));
       const temp = t0 * Math.pow(0.5 / t0, t / trials);
       // 変更を1つ適用し、棄却されたら戻せるよう記録する
       let undo = null;
-      if (flippable.length && rand() < 0.15){
+      if (siblingGroups.length && rand() < 0.25){
+        // きょうだいグループ全体を連続ブロックとして別の位置へ移転
+        const grp = siblingGroups[Math.floor(rand() * siblingGroups.length)];
+        const list = rows.get(grp.gen);
+        const members = list.filter(u => grp.units.has(u));
+        if (members.length >= 2 && members.length < list.length){
+          const before = [...list];
+          const rest = list.filter(u => !grp.units.has(u));
+          const to = Math.floor(rand() * (rest.length + 1));
+          const next = [...rest.slice(0, to), ...members, ...rest.slice(to)];
+          list.length = 0; list.push(...next);
+          undo = () => { list.length = 0; list.push(...before); };
+        }
+      }
+      if (!undo && flippable.length && rand() < 0.15){
         const u = flippable[Math.floor(rand() * flippable.length)];
         if (flips.has(u)) flips.delete(u); else flips.add(u);
         undo = () => { if (flips.has(u)) flips.delete(u); else flips.add(u); };
-      } else if (movableRows.length){
+      } else if (!undo && movableRows.length){
         const g = movableRows[Math.floor(rand() * movableRows.length)];
         const list = rows.get(g);
         const i = Math.floor(rand() * list.length);
@@ -1154,7 +1308,7 @@ function layout(persons, centerId, showFrames, hiddenFrames){
           list.splice(j, 0, moved);
           undo = () => { list.splice(j, 1); list.splice(i, 0, moved); };
         }
-      } else break;
+      } else if (!undo) break;
       const newCost = layoutCost(rows, flips);
       const delta = newCost - curCost;
       if (delta <= 0 || rand() < Math.exp(-delta / temp)){
@@ -1167,6 +1321,9 @@ function layout(persons, centerId, showFrames, hiddenFrames){
       } else undo();
     }
     rows = bestRows; flips = bestFlips;
+    // 探索後にもきょうだい連続を最終確認（重なり合う制約で残った場合の修復）
+    repairSiblingBlocks(rows, flips);
+    bestCost = layoutCost(rows, flips);
   }
   // 最良配置を適用（反転ユニットはノード順を実際に逆転させる）
   flips.forEach(u => u.nodes.reverse());
@@ -1183,7 +1340,9 @@ function layout(persons, centerId, showFrames, hiddenFrames){
   const rankMap = new Map();
   rows.forEach(list => list.forEach((u, i) => rankMap.set(u.key, { rank: i, rowLen: list.length })));
   prevLayoutRanks[showFrames ? "frames" : "plain"] = rankMap;
-  layoutOptInfo = { initialCost, bestCost };
+  layoutOptInfo = { initialCost, bestCost,
+    siblingIntruders: siblingViolations(rows)
+      .reduce((sum, v) => sum + v.intruders, 0) };
   // ノード座標
   const minGen = gensSorted.length ? gensSorted[0] : 0;
   units.forEach(u => {
