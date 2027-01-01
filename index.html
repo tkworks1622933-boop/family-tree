@@ -38,10 +38,27 @@
   }
   header{
     padding:8px 10px 6px; background:var(--panel);
-    border-bottom:1px solid var(--line); z-index:5;
+    border-bottom:1px solid var(--line); position:relative; z-index:10;
   }
-  .toolbar{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
-  .toolbar .spacer{flex:1;}
+  .toolbar{display:flex; align-items:center; gap:6px; flex-wrap:nowrap;}
+  .toolbar .spacer{flex:1; min-width:0;}
+  .toolbar > button{flex:none; white-space:nowrap; padding:7px 11px;}
+  .menuWrap{position:relative; flex:none;}
+  .menuWrap > button{white-space:nowrap; padding:7px 11px;}
+  .menuDrop{
+    display:none; position:absolute; right:0; top:calc(100% + 6px); z-index:25;
+    min-width:190px; padding:6px; background:var(--panel);
+    border:1px solid var(--line); border-radius:14px;
+    box-shadow:0 8px 24px rgba(36,33,30,.18);
+  }
+  .menuDrop.open{display:flex; flex-direction:column; gap:2px;}
+  .menuDrop button{
+    width:100%; min-height:44px; padding:10px 14px; text-align:left;
+    border:none; border-radius:10px; box-shadow:none; background:transparent;
+    white-space:nowrap;
+  }
+  .menuDrop button:active{background:#f0e9d8; transform:none; box-shadow:none;}
+  .menuDrop button.primary{background:var(--accent); color:#fff;}
   button{
     font:inherit; font-size:14px; border:1px solid var(--line);
     background:#fff; color:var(--ink); border-radius:999px;
@@ -153,7 +170,9 @@
     display:none; background:var(--panel); border-bottom:1px solid var(--line);
     padding:10px; z-index:5;
   }
-  #quizPanel .qrow{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+  #quizPanel .qrow{display:flex; align-items:center; gap:6px; flex-wrap:nowrap;}
+  #quizPanel .qrow > button{flex:none; white-space:nowrap; padding:7px 11px;}
+  #quizProgress{white-space:nowrap;}
   #quizPanel .spacer{flex:1;}
   #quizProgress{font-size:13px; color:#6d6257; font-weight:700;}
   #quizQuestion{
@@ -298,14 +317,19 @@
 </div>
 <header id="treeHeader">
   <div class="toolbar">
-    <button id="btnTitle" type="button">タイトル</button>
     <button id="btnList" type="button">一覧</button>
-    <button id="btnData" type="button">データ</button>
     <div class="spacer"></div>
     <button id="btnZoomOut" type="button" aria-label="縮小">−</button>
     <button id="btnZoomIn" type="button" aria-label="拡大">＋</button>
     <button id="btnFit" type="button">全体</button>
-    <button id="btnPng" type="button" class="primary">PNG保存</button>
+    <div class="menuWrap">
+      <button id="btnMenu" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menuDrop">メニュー</button>
+      <div class="menuDrop" id="menuDrop" role="menu" aria-label="メニュー">
+        <button id="btnTitle" type="button" role="menuitem">タイトルへ戻る</button>
+        <button id="btnData" type="button" role="menuitem">データ管理</button>
+        <button id="btnPng" type="button" class="primary" role="menuitem">PNG保存</button>
+      </div>
+    </div>
   </div>
   <div class="legend">
     <span><span class="dot" style="background:#e3ecf4;border-color:var(--paternal)"></span>父方</span>
@@ -406,7 +430,7 @@
       <ol>
         <li>図中の「＋父」「＋母」などの枠をタップします。</li>
         <li>名前を入力して登録します。名前は空欄でも登録できます。</li>
-        <li>「PNG保存」で家系図を画像として保存します。</li>
+        <li>「メニュー」から「PNG保存」を選ぶと、家系図を画像として保存します。</li>
       </ol>
       <p>追加枠を長押しすると、その枠を非表示にできます。非表示にした枠は「データ管理」の「消した枠をすべて戻す」で復元できます。人物をタップすると、編集や配偶者・親・子の追加ができます。</p>
       <h3>プライバシー</h3>
@@ -3540,6 +3564,19 @@ function init(){
     if (Date.now() - cdStartedAt < 300) return; // 最初の300msは無視
     finishCountdown();
   });
+  const closeMenu = () => {
+    $("menuDrop").classList.remove("open");
+    $("btnMenu").setAttribute("aria-expanded", "false");
+  };
+  $("btnMenu").addEventListener("click", () => {
+    const open = $("menuDrop").classList.toggle("open");
+    $("btnMenu").setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.querySelectorAll("#menuDrop button").forEach(btn =>
+    btn.addEventListener("click", closeMenu));
+  document.addEventListener("click", e => {
+    if (!e.target.closest(".menuWrap")) closeMenu();
+  });
   $("btnTitle").addEventListener("click", () => setMode("title"));
   $("btnQuizTitle").addEventListener("click", () => setMode("title"));
   const pickQuizMode = pattern => {
@@ -3646,6 +3683,7 @@ function init(){
   window.addEventListener("resize", applyView);
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
+    if ($("menuDrop").classList.contains("open")){ closeMenu(); $("btnMenu").focus(); return; }
     const open = [...document.querySelectorAll(".overlay.open")];
     if (!open.length) return;
     const top = open[open.length - 1];
