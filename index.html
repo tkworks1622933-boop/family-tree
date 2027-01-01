@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="名前と関係を登録して家系図を作り、続柄クイズでも遊べる無料ツール。入力内容は端末のブラウザ内に保存され、サーバーへ送信されません。">
+<meta name="description" content="名前と関係を登録して家系図を作成し、続柄クイズも出題できる無料ツールです。入力内容は端末のブラウザ内に保存され、サーバーへ送信されません。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="家系図作成ツール｜作って、遊べる家系図">
-<meta property="og:description" content="家系図を作ってPNG保存。登録した家系図や徳川家で続柄クイズも遊べます。">
+<meta property="og:title" content="家系図作成ツール｜家系図作成と続柄クイズ">
+<meta property="og:description" content="家系図を作成し、PNG画像として保存できます。登録した家系図、サンプル、徳川家を対象に続柄クイズを出題します。">
 <meta property="og:url" content="https://tkworks1622933-boop.github.io/family-tree/">
 <meta property="og:image" content="https://tkworks1622933-boop.github.io/family-tree/assets/ogp.png">
 <meta property="og:image:width" content="1200">
@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
-<title>家系図作成ツール｜作って、遊べる家系図</title>
+<title>家系図作成ツール｜家系図作成と続柄クイズ</title>
 <style>
   :root{
     --bg:#F6F1E7; --ink:#24211E; --panel:#FCF9F2; --line:#d8cfbc;
@@ -282,9 +282,9 @@
 <div id="titleScreen">
   <div class="box">
     <h1>家系図</h1>
-    <p class="sub">作って、遊べる家系図</p>
+    <p class="sub">家系図作成・続柄クイズ</p>
     <div class="menu">
-      <button id="btnModeTree" type="button"><span class="no">1</span>家系図を作る</button>
+      <button id="btnModeTree" type="button"><span class="no">1</span>家系図作成</button>
       <button id="btnModeQuiz" type="button"><span class="no">2</span>クイズモード</button>
     </div>
     <div class="subMenu">
@@ -293,7 +293,7 @@
     </div>
     <p class="version">バージョン <span id="appVersion"></span>　
       <a href="https://github.com/tkworks1622933-boop/family-tree/issues" target="_blank" rel="noopener noreferrer">不具合・要望はこちら</a><br>
-      ※家族の実名は書かないでください</p>
+      ※家族の実名は記載しないでください</p>
   </div>
 </div>
 <header id="treeHeader">
@@ -312,10 +312,9 @@
     <span><span class="dot" style="background:#f9e8e3;border-color:var(--maternal)"></span>母方</span>
     <span><span class="dot" style="background:#efe9f7;border-color:var(--spouse)"></span>配偶者側</span>
     <span><span class="dot" style="background:#e6f2ea;border-color:var(--descendant)"></span>子孫</span>
-    <span><span class="dot" style="background:#e6f2ea;border-color:var(--descendant)"></span>中心</span>
-    <span class="switchRow">追加入力枠
-      <span class="switch"><input type="checkbox" id="frameToggle" aria-label="追加入力枠の表示・非表示"><span class="track"></span></span>
-      <span id="frameToggleLabel">表示</span>
+    <span><span class="dot" style="background:#b9dcc8;border-color:var(--descendant);border-width:3px"></span>中心</span>
+    <span class="switchRow">追加枠
+      <span class="switch"><input type="checkbox" id="frameToggle" aria-label="追加枠の表示"><span class="track"></span></span>
     </span>
   </div>
 </header>
@@ -332,13 +331,13 @@
     <button id="btnQuizZoomIn" type="button" aria-label="拡大">＋</button>
     <button id="btnQuizFit" type="button">全体</button>
   </div>
-  <div id="quizQuestion" aria-hidden="true">クイズの出題パターンを選んでね</div>
+  <div id="quizQuestion" aria-hidden="true">出題モードを選択してください</div>
   <p id="quizQuestionSr" class="srOnly" role="status" aria-live="polite"></p>
   <div id="quizPatterns" style="display:none">
     <button id="btnQuizModeChange" type="button">モードを変える</button>
   </div>
   <div id="quizFeedback"></div>
-  <div id="quizNextRow"><button id="btnQuizNext" type="button" class="primary">次の問題</button><button id="btnQuizRetry" type="button" class="primary">もう1回遊ぶ</button></div>
+  <div id="quizNextRow"><button id="btnQuizNext" type="button" class="primary">次の問題</button><button id="btnQuizRetry" type="button" class="primary">もう一度挑戦する</button></div>
 </div>
 
 <div id="stage">
@@ -346,8 +345,8 @@
   <div id="empty">
     <div class="box">
       <h1>家系図作成ツール</h1>
-      <input id="centerName" type="text" maxlength="100" placeholder="中心の人の名前" autocomplete="off">
-      <button id="btnCenter" type="button" class="primary">はじめる</button>
+      <input id="centerName" type="text" maxlength="100" placeholder="中心人物の名前" autocomplete="off">
+      <button id="btnCenter" type="button" class="primary">開始</button>
     </div>
   </div>
 </div>
@@ -367,9 +366,8 @@
     <h2 id="formTitle"></h2>
     <div id="formChips"></div>
     <label for="fName">名前</label>
-    <input id="fName" type="text" maxlength="100" autocomplete="off" placeholder="名前（空欄なら名前不明）">
-    <div class="chips"><button type="button" class="chip" id="chipUnknown">名前不明</button></div>
-    <button type="button" class="detailToggle" id="detailToggle">詳しく ▸</button>
+    <input id="fName" type="text" maxlength="100" autocomplete="off" placeholder="名前（空欄可）">
+    <button type="button" class="detailToggle" id="detailToggle">詳細 ▸</button>
     <div id="detailArea" style="display:none">
       <label>性別</label>
       <div class="chips" id="genderChips">
@@ -407,17 +405,17 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="infoTitle">
     <h2 id="infoTitle">使い方・プライバシー</h2>
     <div class="infoBody">
-      <h3>使い方（3ステップ）</h3>
+      <h3>使い方</h3>
       <ol>
-        <li>図中の「＋父」「＋母」などの枠をタップする</li>
-        <li>名前を入力して登録する（名前不明でも登録できます）</li>
-        <li>「PNG保存」で家系図を画像として保存する</li>
+        <li>図中の「＋父」「＋母」などの枠をタップします。</li>
+        <li>名前を入力して登録します。名前は空欄でも登録できます。</li>
+        <li>「PNG保存」で家系図を画像として保存します。</li>
       </ol>
-      <p>追加入力枠を長押しすると、その枠を消せます。人物をタップすると編集や、配偶者・親・子の追加ができます。</p>
+      <p>追加枠を長押しすると、その枠を非表示にできます。非表示にした枠は「データ管理」の「消した枠をすべて戻す」で復元できます。人物をタップすると、編集や配偶者・親・子の追加ができます。</p>
       <h3>プライバシー</h3>
       <ul>
-        <li>入力内容はこの端末のブラウザ内（localStorage）に保存され、サーバーへ送信されません。</li>
-        <li>ブラウザのデータ削除や、長期間未使用の場合にデータが消えることがあります。大切な家系図は「データ管理」からJSON書き出しでバックアップしてください。</li>
+        <li>入力内容はこの端末のブラウザ内に保存され、サーバーへ送信されません。</li>
+        <li>ブラウザのデータ削除や、長期間未使用の場合にデータが消えることがあります。「データ管理」からバックアップを書き出してください。</li>
         <li>家族の名前は個人情報です。PNG画像を共有するときは、相手や公開範囲に配慮してください。</li>
         <li>フォント（Google Fonts）を読み込むため、表示時にGoogleへ通信が発生します。入力した名前などがGoogleへ送られることはありません。</li>
         <li>このページはGitHub Pagesで配信されています。ページの表示に伴い、IPアドレスやブラウザ情報などがGitHub側で記録される場合があります（入力した家系図データが送られることはありません）。</li>
@@ -425,7 +423,7 @@
       <h3>徳川家クイズについて</h3>
       <p>徳川家の系譜は、徳川記念財団「徳川宗家略系図」や岡崎市観光協会の資料などを参考に作成しています。生年や続柄には諸説ある場合があり、養子による継承は血縁の線ではつながず、チップのメモで示しています。</p>
       <h3>不具合・要望</h3>
-      <p><a href="https://github.com/tkworks1622933-boop/family-tree/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> へどうぞ。家族の実名は書かないでください。</p>
+      <p><a href="https://github.com/tkworks1622933-boop/family-tree/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> で受け付けています。家族の実名は記載しないでください。</p>
     </div>
     <div class="row"><button type="button" id="btnInfoClose">閉じる</button></div>
   </div>
@@ -435,12 +433,13 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dataTitle">
     <h2 id="dataTitle">データ管理</h2>
     <div class="infoBody">
-      <p>家系図データはこの端末のブラウザ内に保存されています。機種変更やブラウザのデータ削除に備えて、JSONファイルでバックアップできます。</p>
+      <p>データはこの端末内にのみ保存されます。機種変更の前に書き出してください。</p>
     </div>
     <div class="dataBtns">
-      <button type="button" id="btnExportJson" class="primary">JSONで書き出す（バックアップ）</button>
-      <button type="button" id="btnImportJson">JSONを読み込む</button>
-      <input type="file" id="importFile" accept=".json,application/json" class="srOnly" aria-label="読み込むJSONファイル">
+      <button type="button" id="btnExportJson" class="primary">バックアップを書き出す</button>
+      <button type="button" id="btnImportJson">バックアップを読み込む</button>
+      <input type="file" id="importFile" accept=".json,application/json" class="srOnly" aria-label="読み込むバックアップファイル">
+      <button type="button" id="btnRestoreFrames" style="display:none">消した枠をすべて戻す</button>
       <button type="button" id="btnExportBroken" style="display:none">退避データを保存</button>
       <button type="button" id="btnDeleteAll" class="danger">家系図データをすべて削除</button>
     </div>
@@ -463,11 +462,11 @@
     <p id="quizModeMessage"></p>
     <div class="quizModeBtns">
       <button id="btnQuizFromTree" type="button" class="primary">家系図から出題
-        <span class="desc" id="quizFromTreeDesc">登録した家系図から出題するよ</span></button>
+        <span class="desc" id="quizFromTreeDesc">登録した家系図から出題します</span></button>
       <button id="btnQuizFromSample" type="button" class="primary">サンプルで出題
-        <span class="desc">サンプルの家系図から、名前と続柄で出題</span></button>
+        <span class="desc">サンプルの家系図から出題します</span></button>
       <button id="btnQuizTokugawa" type="button" class="primary" style="background:var(--gold);border-color:var(--gold)">徳川家クイズ
-        <span class="desc">家康の子孫72人の家系図で出題</span></button>
+        <span class="desc">徳川家72人の家系図から出題します</span></button>
     </div>
     <span class="switchRow" style="margin:14px 0 0">演出
       <span class="switch"><input type="checkbox" id="effectToggleModal" aria-label="クイズ演出のオン・オフ"><span class="track"></span></span>
@@ -1850,8 +1849,8 @@ function save(){
   catch (e) {
     const quota = e && (e.name === "QuotaExceededError" || e.code === 22 || e.code === 1014);
     toast(quota
-      ? "保存容量が不足しています。データ管理からJSONで書き出してバックアップしてください"
-      : "保存できませんでした。データ管理からJSONで書き出してください", null, 8000);
+      ? "保存容量が不足しています。データ管理からバックアップを書き出してください"
+      : "保存できませんでした。データ管理からバックアップを書き出してください", null, 8000);
     return false;
   }
 }
@@ -1880,11 +1879,11 @@ function exportData(){
 function validateImportedData(parsed){
   // 失敗時は例外を投げ、既存データには触れない
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    throw new Error("JSONの形式が正しくありません");
+    throw new Error("バックアップファイルの形式が正しくありません");
   let data = parsed;
   if (parsed.app != null || parsed.formatVersion != null || parsed.data != null){
     if (parsed.app !== "family-tree")
-      throw new Error("このアプリの書き出しファイルではありません");
+      throw new Error("このアプリのバックアップファイルではありません");
     if (!Number.isInteger(parsed.formatVersion) ||
         parsed.formatVersion < 1 || parsed.formatVersion > EXPORT_FORMAT_VERSION)
       throw new Error("対応していないバージョンのファイルです");
@@ -2001,7 +2000,6 @@ function render(){
   const hasCenter = data.centerId && data.persons.some(p => p.id === data.centerId);
   $("empty").style.display = (appMode === "tree" && !hasCenter) ? "flex" : "none";
   $("frameToggle").checked = state.showFrames;
-  $("frameToggleLabel").textContent = state.showFrames ? "表示" : "非表示";
   const vp = $("viewport");
   if (!hasCenter){ vp.innerHTML = ""; layoutCache = null; updateBar(); return; }
   const showFrames = appMode === "quiz" ? false : state.showFrames;
@@ -2048,7 +2046,7 @@ function render(){
                   person && person.gender === "f" ? "♀" : "性別不明";
         metaText = g + (person && person.birth ? " " + person.birth + "年" : "");
       }
-      let stroke = cm.st.border, strokeW = sel ? 3 : 1.6;
+      let stroke = cm.st.border, strokeW = sel ? 3.4 : (n.side === "center" ? 3.2 : 1.6);
       if (appMode === "quiz" && quiz && quiz.answered && quiz.questions[quiz.index]){
         if (quiz.questions[quiz.index].answerIds.includes(n.personId)){
           stroke = "#2e7d5b"; strokeW = 4;
@@ -2082,8 +2080,7 @@ function render(){
       html += '<g class="node" data-frame="' + esc(n.id) + '">' +
         '<rect x="' + n.x + '" y="' + n.y + '" width="' + CARD_W + '" height="' + CARD_H +
           '" rx="12" fill="rgba(255,255,255,.55)" stroke="' + st.border + '" stroke-width="1.4" stroke-dasharray="5 4"/>' +
-        '<text class="frameLabel" font-size="' + fl.fontSize + '" x="' + n.cx + '" y="' + (n.y + 30) + '" text-anchor="middle" fill="' + st.chip + '">' + esc(fl.text) + '</text>' +
-        '<text class="frameSub" x="' + n.cx + '" y="' + (n.y + 47) + '" text-anchor="middle">タップして追加</text>' +
+        '<text class="frameLabel" font-size="' + fl.fontSize + '" x="' + n.cx + '" y="' + (n.y + 39) + '" text-anchor="middle" fill="' + st.chip + '">' + esc(fl.text) + '</text>' +
         '</g>';
     }
   });
@@ -2170,7 +2167,7 @@ function hideFrame(frameId){
   if (!state.hiddenFrames.includes(frameId)) state.hiddenFrames.push(frameId);
   save();
   render();
-  toast("枠を消しました", { label: "戻す", fn: () => {
+  toast("枠を非表示にしました", { label: "元に戻す", fn: () => {
     state.hiddenFrames = state.hiddenFrames.filter(id => id !== frameId);
     save();
     render();
@@ -2271,7 +2268,7 @@ function openForm(ctx){
   $("fDeath").value = ctx.death || "";
   $("fMemo").value = ctx.memo || "";
   $("detailArea").style.display = "none";
-  $("detailToggle").textContent = "詳しく ▸";
+  $("detailToggle").textContent = "詳細 ▸";
   $("formExtraRow").style.display = ctx.mode === "edit" ? "flex" : "none";
   $("btnSave").textContent = ctx.mode === "edit" ? "保存" : "登録";
   renderFormChips(); syncGenderChips();
@@ -2361,7 +2358,8 @@ function deleteConfirmText(id){
   const sps = p ? spousesOf(p, map) : [];
   if (sps.length) warnings.push("配偶者とのつながりが切れます。");
   return "「" + name + "」を削除しますか？" +
-    (warnings.length ? "\n" + warnings.join("\n") : "");
+    (warnings.length ? "\n" + warnings.join("\n") : "") +
+    "\nこの操作は元に戻せません。";
 }
 function deletePerson(id){
   state.persons = state.persons.filter(p => p.id !== id);
@@ -2465,7 +2463,7 @@ function roundRect(ctx, x, y, w, h, r){
   ctx.closePath();
 }
 async function savePng(){
-  if (!state.centerId || !state.persons.length){ toast("まだ登録がありません"); return; }
+  if (!state.centerId || !state.persons.length){ toast("登録がありません"); return; }
   // Webフォント未読み込みのまま描くと字形が変わるため、読み込みを待つ
   if (document.fonts && document.fonts.load){
     try {
@@ -2490,7 +2488,7 @@ async function savePng(){
   canvas.width = Math.max(1, Math.round(W * scale));
   canvas.height = Math.max(1, Math.round(H * scale));
   const ctx = canvas.getContext("2d");
-  if (!ctx){ toast("画像を作れませんでした", null, 6000); return; }
+  if (!ctx){ toast("画像を作成できませんでした", null, 6000); return; }
   ctx.scale(scale, scale);
   ctx.fillStyle = "#F6F1E7"; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = "#24211E";
@@ -2508,7 +2506,7 @@ async function savePng(){
     const cm = cardModel(n, lay.ctx.map);
     roundRect(ctx, n.x, n.y, CARD_W, CARD_H, 10);
     ctx.fillStyle = cm.st.card; ctx.fill();
-    ctx.strokeStyle = cm.st.border; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.strokeStyle = cm.st.border; ctx.lineWidth = n.side === "center" ? 3.2 : 1.6; ctx.stroke();
     roundRect(ctx, n.x + 10, n.y, CARD_W - 20, 5, 2.5);
     ctx.fillStyle = cm.st.border; ctx.fill();
     roundRect(ctx, n.cx - cm.chipW / 2, n.y + 8, cm.chipW, 18, 4);
@@ -2523,12 +2521,12 @@ async function savePng(){
   });
   ctx.restore();
   canvas.toBlob(async blob => {
-    if (!blob){ toast("画像を作れませんでした", null, 6000); return; }
+    if (!blob){ toast("画像を作成できませんでした", null, 6000); return; }
     const file = new File([blob], "家系図.png", { type: "image/png" });
     if (navigator.canShare && navigator.canShare({ files: [file] })){
       try {
         await navigator.share({ files: [file] });
-        toast("PNG画像を保存しました（空き枠は含まれません）");
+        toast("PNG画像を保存しました。追加枠は含まれません。");
         return;
       } catch (e) {
         if (e && e.name === "AbortError") return;
@@ -2552,7 +2550,7 @@ async function savePng(){
     a.download = file.name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast("PNG画像を保存しました（空き枠は含まれません）");
+    toast("PNG画像を保存しました。追加枠は含まれません。");
   }, "image/png");
 }
 
@@ -2567,7 +2565,7 @@ function openList(){
     return '<div class="item"><span class="nm">' + esc(p.name && p.name.trim() ? p.name : "名前不明") +
       '</span><span class="rel" style="background:' + st.chip + '">' +
       esc(relationLabel(p.id, state.centerId, state.persons, ctx)) + '</span></div>';
-  }).join("") : '<div class="hint">まだ登録がありません</div>';
+  }).join("") : '<div class="hint">登録がありません</div>';
   $("listOverlay").classList.add("open");
 }
 
@@ -3311,8 +3309,8 @@ function openQuizModeModal(message){
   const enough = !!state.centerId && state.persons.length >= 4;
   treeBtn.disabled = !enough;
   $("quizFromTreeDesc").textContent = enough
-    ? "登録した家系図から出題するよ"
-    : "家系図に4人以上登録すると遊べるよ";
+    ? "登録した家系図から出題します"
+    : "4人以上の登録が必要です";
   $("quizModeMessage").textContent = message || "";
   syncEffectToggles();
   $("quizModeOverlay").classList.add("open");
@@ -3337,13 +3335,13 @@ function startQuiz(pattern, opts){
   } else {
     persons = state.persons; centerId = state.centerId;
     if (!centerId || persons.length < 4){
-      showQuizPatternSelect("家系図の登録がまだ少ないみたい。先に家系図を作ってね");
+      showQuizPatternSelect("登録人数が不足しています。先に家系図を作成してください。");
       return;
     }
   }
   const questions = generateQuizQuestions(persons, centerId, pattern, 10);
   if (questions.length < 3){
-    showQuizPatternSelect("出題できる問題がまだ少ないみたい。家系図に人を増やしてね");
+    showQuizPatternSelect("出題できる問題が不足しています。登録人数を増やしてください。");
     return;
   }
   quiz = { pattern, persons, centerId, questions,
@@ -3370,12 +3368,11 @@ function showQuizQuestion(){
   showQuestionText(q.text, true, { final: quiz.index + 1 >= quiz.questions.length });
   const notes = [];
   if (quiz.index === 0 && quiz.questions.length < 10)
-    notes.push("全" + quiz.questions.length + "問だよ");
+    notes.push("全" + quiz.questions.length + "問です。");
   if (q.answerIds.length > 1)
-    notes.push("答えは複数いるよ。だれか1人を選んでね");
-  $("quizFeedback").textContent = notes.length
-    ? notes.join("。") + "。家系図のカードをタップして答えてね"
-    : "家系図のカードをタップして答えてね";
+    notes.push("正解は複数います。いずれか1人を選んでください。");
+  $("quizFeedback").textContent =
+    notes.join("") + "該当する人物をタップしてください。";
   $("quizFeedback").className = "";
   $("quizNextRow").style.visibility = "hidden";
   $("btnQuizRetry").style.display = "none";
@@ -3391,11 +3388,11 @@ function answerQuiz(personId){
   if (q.answerIds.includes(personId)){
     quiz.score++;
     quiz.wrongId = null;
-    fb.textContent = "○ 正解！ " + names + " だね";
+    fb.textContent = "○ 正解です。" + names + "。";
     fb.className = "ok";
   } else {
     quiz.wrongId = personId;
-    fb.textContent = "× ざんねん、正解は " + names + " だよ";
+    fb.textContent = "× 不正解です。正解は " + names + "。";
     fb.className = "ng";
   }
   $("quizProgress").textContent =
@@ -3415,7 +3412,7 @@ function nextQuiz(){
     $("quizProgress").textContent = "結果";
     showQuestionText(total + "問中 " + score + "問正解！", true);
     $("quizFeedback").textContent =
-      score === total ? "全問正解、すごい！" : "もう一度挑戦してみよう";
+      score === total ? "全問正解です。" : "";
     $("quizFeedback").className = "ok";
     $("quizPatterns").style.display = "flex";
     $("btnQuizNext").style.display = "none";
@@ -3445,7 +3442,7 @@ async function downloadOrShare(file, fallbackName){
 async function exportJson(){
   const text = JSON.stringify(exportData(), null, 2);
   const file = new File([text], "家系図データ.json", { type: "application/json" });
-  if (await downloadOrShare(file)) toast("JSONを書き出しました");
+  if (await downloadOrShare(file)) toast("バックアップを書き出しました");
 }
 async function importJsonFile(file){
   if (externalChange){
@@ -3454,30 +3451,48 @@ async function importJsonFile(file){
   }
   let parsed;
   try {
-    if (file.size > 5 * 1024 * 1024) throw new Error("ファイルが大きすぎます");
+    if (file.size > 5 * 1024 * 1024) throw new Error("ファイルサイズが上限を超えています");
     parsed = JSON.parse(await file.text());
   } catch (e) {
     toast(e instanceof SyntaxError
-      ? "JSONの形式が正しくありません。書き出したファイルを選んでください"
-      : (e && e.message) || "JSONを読み取れませんでした", null, 8000);
+      ? "バックアップファイルの形式が正しくありません。書き出したファイルを選択してください。"
+      : (e && e.message) || "バックアップファイルを読み取れませんでした。", null, 8000);
     return;
   }
   let next;
   try { next = validateImportedData(parsed); }
-  catch (e) { toast(e.message || "データが正しくありません", null, 8000); return; }
-  const ok = confirm("読み込むと、今の家系図（" + state.persons.length +
-    "人）は読み込んだ家系図（" + next.persons.length + "人）に置き換わります。よろしいですか？");
+  catch (e) { toast(e.message || "バックアップデータが正しくありません。", null, 8000); return; }
+  const ok = confirm("現在の家系図（" + state.persons.length +
+    "人）は、読み込んだ家系図（" + next.persons.length +
+    "人）に置き換わります。現在の家系図は元に戻せません。読み込みますか？");
   if (!ok) return;
   state = next;
   selectedId = null;
   prevLayoutRanks = {};
-  if (save()) toast("読み込みました");
+  if (save()) toast("バックアップを読み込みました");
+  updateRestoreFramesButton();
   $("dataOverlay").classList.remove("open");
   render(); fitView();
 }
 function updateBrokenButton(){
   const btn = $("btnExportBroken");
   if (btn) btn.style.display = brokenRaw ? "" : "none";
+}
+function updateRestoreFramesButton(){
+  const btn = $("btnRestoreFrames");
+  if (btn) btn.style.display = state.hiddenFrames.length ? "" : "none";
+}
+function restoreHiddenFrames(){
+  if (externalChange){
+    toast("別のタブでデータが変更されています。再読み込みしてから操作してください", null, 8000);
+    return;
+  }
+  if (!state.hiddenFrames.length){ toast("消した枠はありません"); return; }
+  state.hiddenFrames = [];
+  if (!save()) return;
+  updateRestoreFramesButton();
+  render();
+  toast("消した枠をすべて戻しました");
 }
 async function exportBroken(){
   if (!brokenRaw) return;
@@ -3492,7 +3507,7 @@ function deleteAllData(){
   if (!state.persons.length && !brokenRaw){ toast("登録データはありません"); return; }
   if (!confirm("家系図データ（" + state.persons.length + "人）" +
       (brokenRaw ? "と退避データ" : "") +
-      "をすべて削除しますか？\nこの操作は取り消せません。先にJSONで書き出すことをおすすめします。")) return;
+      "をすべて削除しますか？\nこの操作は元に戻せません。削除する前にバックアップを書き出してください。")) return;
   if (!confirm("本当に削除しますか？")) return;
   brokenRaw = null;
   brokenNotice = false;
@@ -3518,7 +3533,7 @@ function init(){
   updateBrokenButton();
   if (brokenRaw && brokenNotice){
     // 破損データは退避済み。空で始めるか、退避データを保存するか選べる
-    setTimeout(() => toast("保存データを読み込めなかったため退避しました", {
+    setTimeout(() => toast("保存データを読み込めなかったため、退避しました", {
       label: "退避データを保存",
       fn: () => downloadOrShare(
         new File([brokenRaw], "家系図データ-退避.json", { type: "application/json" }))
@@ -3603,12 +3618,11 @@ function init(){
         openAddChild([selectedId, ...sps.slice(0, 1).map(s => s.id)], selectedId);
       }
     }));
-  $("chipUnknown").addEventListener("click", () => { $("fName").value = ""; $("fName").focus(); });
   $("detailToggle").addEventListener("click", () => {
     const area = $("detailArea");
     const open = area.style.display === "none";
     area.style.display = open ? "block" : "none";
-    $("detailToggle").textContent = open ? "詳しく ▾" : "詳しく ▸";
+    $("detailToggle").textContent = open ? "詳細 ▾" : "詳細 ▸";
   });
   document.querySelectorAll("#genderChips .chip").forEach(ch =>
     ch.addEventListener("click", () => { formGender = ch.dataset.g; syncGenderChips(); }));
@@ -3630,7 +3644,7 @@ function init(){
   $("btnInfo").addEventListener("click", () => $("infoOverlay").classList.add("open"));
   $("btnInfoClose").addEventListener("click", () => $("infoOverlay").classList.remove("open"));
   $("infoOverlay").addEventListener("click", e => { if (e.target === $("infoOverlay")) $("infoOverlay").classList.remove("open"); });
-  const openData = () => { updateBrokenButton(); $("dataOverlay").classList.add("open"); };
+  const openData = () => { updateBrokenButton(); updateRestoreFramesButton(); $("dataOverlay").classList.add("open"); };
   $("btnData").addEventListener("click", openData);
   $("btnDataTitle").addEventListener("click", openData);
   $("btnDataClose").addEventListener("click", () => $("dataOverlay").classList.remove("open"));
@@ -3644,6 +3658,7 @@ function init(){
   });
   $("btnDeleteAll").addEventListener("click", deleteAllData);
   $("btnExportBroken").addEventListener("click", exportBroken);
+  $("btnRestoreFrames").addEventListener("click", restoreHiddenFrames);
   $("btnPngClose").addEventListener("click", () => $("pngOverlay").classList.remove("open"));
   $("pngOverlay").addEventListener("click", e => { if (e.target === $("pngOverlay")) $("pngOverlay").classList.remove("open"); });
   const onEffectChange = e => {
