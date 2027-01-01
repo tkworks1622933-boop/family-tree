@@ -324,9 +324,6 @@
     <button id="btnQuizTitle" type="button">タイトル</button>
     <div class="spacer"></div>
     <span id="quizProgress"></span>
-    <span class="switchRow">演出
-      <span class="switch"><input type="checkbox" id="effectToggle" aria-label="クイズ演出のオン・オフ"><span class="track"></span></span>
-    </span>
     <button id="btnQuizZoomOut" type="button" aria-label="縮小">−</button>
     <button id="btnQuizZoomIn" type="button" aria-label="拡大">＋</button>
     <button id="btnQuizFit" type="button">全体</button>
@@ -468,9 +465,6 @@
       <button id="btnQuizTokugawa" type="button" class="primary" style="background:var(--gold);border-color:var(--gold)">徳川家クイズ
         <span class="desc">徳川家72人の家系図から出題します</span></button>
     </div>
-    <span class="switchRow" style="margin:14px 0 0">演出
-      <span class="switch"><input type="checkbox" id="effectToggleModal" aria-label="クイズ演出のオン・オフ"><span class="track"></span></span>
-    </span>
     <div class="row"><button type="button" id="btnQuizModeClose">閉じる</button></div>
   </div>
 </div>
@@ -490,7 +484,7 @@ const APP_VERSION = "1.0.0";
 const EXPORT_FORMAT_VERSION = 1;
 const CARD_W = 124, CARD_H = 66, GAP_X = 26, ROW_H = 122, COUPLE_GAP = 14;
 
-let state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [], effectOn: true };
+let state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [] };
 let selectedId = null;
 let view = { x: 0, y: 0, k: 1 };
 let layoutCache = null; // {nodes, units, groups, bounds}
@@ -1833,8 +1827,7 @@ function normalizeState(data){
   const hiddenFrames = Array.isArray(data.hiddenFrames)
     ? [...new Set(data.hiddenFrames.filter(id => typeof id === "string" && id.startsWith("f:")))]
     : [];
-  return { persons, centerId, showFrames: data.showFrames !== false, hiddenFrames,
-           effectOn: data.effectOn !== false };
+  return { persons, centerId, showFrames: data.showFrames !== false, hiddenFrames };
 }
 let brokenRaw = null; // 破損データの退避（復旧用）
 let brokenNotice = false; // 今回起動時に退避したか
@@ -1865,7 +1858,7 @@ function load(){
     brokenRaw = raw;
     brokenNotice = !!raw;
     try { if (raw) localStorage.setItem(STORAGE_KEY + ":broken", raw); } catch (e2) {}
-    state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [], effectOn: true };
+    state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [] };
   }
 }
 /* ---------- JSON書き出し／読み込み ---------- */
@@ -1873,8 +1866,7 @@ function exportData(){
   return { app: "family-tree", formatVersion: EXPORT_FORMAT_VERSION,
            appVersion: APP_VERSION, exportedAt: new Date().toISOString(),
            data: { persons: state.persons, centerId: state.centerId,
-                   showFrames: state.showFrames, hiddenFrames: state.hiddenFrames,
-                   effectOn: state.effectOn } };
+                   showFrames: state.showFrames, hiddenFrames: state.hiddenFrames } };
 }
 function validateImportedData(parsed){
   // 失敗時は例外を投げ、既存データには触れない
@@ -3179,8 +3171,8 @@ function finishDon(){
   // スキップタップや着地直後のタップが回答にならないよう少しだけ入力を止める
   if (wasAnimating) quizInputLockUntil = Date.now() + 180;
 }
+// 演出は常時有効。OSの「動きを減らす」設定の場合のみ即時表示にする
 function effectEnabled(){
-  if (state.effectOn === false) return false;
   return !(typeof matchMedia !== "undefined" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
@@ -3298,12 +3290,6 @@ function setMode(mode){
   render();
   fitView();
 }
-function syncEffectToggles(){
-  const on = state.effectOn !== false;
-  const a = $("effectToggle"), b = $("effectToggleModal");
-  if (a) a.checked = on;
-  if (b) b.checked = on;
-}
 function openQuizModeModal(message){
   const treeBtn = $("btnQuizFromTree");
   const enough = !!state.centerId && state.persons.length >= 4;
@@ -3312,7 +3298,6 @@ function openQuizModeModal(message){
     ? "登録した家系図から出題します"
     : "4人以上の登録が必要です";
   $("quizModeMessage").textContent = message || "";
-  syncEffectToggles();
   $("quizModeOverlay").classList.add("open");
 }
 function closeQuizModeModal(){
@@ -3511,8 +3496,7 @@ function deleteAllData(){
   brokenNotice = false;
   try { localStorage.removeItem(STORAGE_KEY + ":broken"); } catch (e) {}
   updateBrokenButton();
-  state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [],
-            effectOn: state.effectOn };
+  state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [] };
   selectedId = null;
   prevLayoutRanks = {};
   save();
@@ -3526,7 +3510,6 @@ function init(){
   load();
   initInteractions();
   $("appVersion").textContent = APP_VERSION;
-  $("effectToggle").checked = state.effectOn !== false;
   setMode("title");
   updateBrokenButton();
   if (brokenRaw && brokenNotice){
@@ -3659,14 +3642,6 @@ function init(){
   $("btnRestoreFrames").addEventListener("click", restoreHiddenFrames);
   $("btnPngClose").addEventListener("click", () => $("pngOverlay").classList.remove("open"));
   $("pngOverlay").addEventListener("click", e => { if (e.target === $("pngOverlay")) $("pngOverlay").classList.remove("open"); });
-  const onEffectChange = e => {
-    state.effectOn = e.target.checked;
-    save();
-    syncEffectToggles();
-    if (!state.effectOn){ finishDon(); finishCountdown(); }
-  };
-  $("effectToggle").addEventListener("change", onEffectChange);
-  $("effectToggleModal").addEventListener("change", onEffectChange);
   $("quizQuestion").addEventListener("click", () => { if (donAnimating) finishDon(); });
   window.addEventListener("resize", applyView);
   document.addEventListener("keydown", e => {
