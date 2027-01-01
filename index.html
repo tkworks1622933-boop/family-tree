@@ -163,17 +163,99 @@
     flex-wrap:wrap; line-height:1.35; cursor:pointer;
   }
   .donChunk{display:inline-block; opacity:0;}
-  .donChunk.donIn{animation:donIn .3s cubic-bezier(.2,1.6,.4,1) forwards;}
-  #quizQuestion.donDone .donChunk{opacity:1; animation:none; transform:none;}
-  @keyframes donIn{
-    0%{opacity:0; transform:scale(2.1) translateY(-6px);}
-    60%{opacity:1; transform:scale(.94) translateY(1px);}
+  /* 問題文の色分け: A=藍の名札、B=朱の印判、助詞は墨で小さく */
+  .donChunk.roleA{
+    color:var(--paternal); border:1.5px solid var(--paternal); border-radius:6px;
+    padding:0 8px; margin:0 2px; background:rgba(255,255,255,.55);
+  }
+  .donChunk.roleMid{color:var(--ink); padding:0 2px;}
+  .donChunk.roleParticle{color:var(--ink); font-size:.62em; margin:0 1px;}
+  .donSlot{position:relative; display:inline-block; margin:0 2px;}
+  .donChunk.roleB{
+    background:var(--maternal); color:#F6F1E7; border-radius:6px;
+    padding:1px 10px; font-size:1.15em;
+  }
+  #quizQuestion.donDone .donChunk.roleB{transform:rotate(-1deg);}
+  .donChunk.donInA{animation:donInA .22s cubic-bezier(.2,1.4,.4,1) forwards;}
+  .donChunk.donFade{animation:donFade .18s ease-out forwards;}
+  .donChunk.donInB{animation:donInB .28s cubic-bezier(.2,1.5,.4,1) forwards;}
+  #quizQuestion.donDone .donChunk{opacity:1; animation:none;}
+  #quizQuestion.donDone .donChunk:not(.roleB){transform:none;}
+  @keyframes donInA{
+    0%{opacity:0; transform:scale(1.35) translateY(-4px);}
+    65%{opacity:1; transform:scale(.97) translateY(1px);}
     100%{opacity:1; transform:scale(1) translateY(0);}
   }
+  @keyframes donFade{from{opacity:0;} to{opacity:1;}}
+  @keyframes donInB{
+    0%{opacity:0; transform:scale(1.8) rotate(-3deg) translateY(-6px);}
+    60%{opacity:1; transform:scale(.95) rotate(-1deg) translateY(1px);}
+    100%{opacity:1; transform:scale(1) rotate(-1deg) translateY(0);}
+  }
+  /* B着地前の溜め: Bの位置に影が集まる（場所は最初から確保済み） */
+  .donSlot.charge::before{
+    content:""; position:absolute; left:50%; bottom:-7px; width:75%; height:11px;
+    pointer-events:none; opacity:0;
+    background:radial-gradient(ellipse at center, rgba(36,33,30,.5), transparent 70%);
+    animation:donCharge .4s ease-out forwards;
+  }
+  @keyframes donCharge{
+    from{opacity:.15; transform:translateX(-50%) scaleX(.3);}
+    to{opacity:.85; transform:translateX(-50%) scaleX(1.15);}
+  }
+  /* B着地時に朱の輪が一度広がる */
+  .donSlot.landed::after{
+    content:""; position:absolute; inset:-5px -9px; pointer-events:none;
+    border:2px solid var(--maternal); border-radius:10px; opacity:0;
+    animation:donRing .45s ease-out forwards;
+  }
+  @keyframes donRing{
+    0%{opacity:.7; transform:scale(.82);}
+    100%{opacity:0; transform:scale(1.28);}
+  }
+  #quizQuestion.donSink{animation:donSink .28s ease-out;}
+  @keyframes donSink{0%{transform:translateY(0);} 45%{transform:translateY(3px);} 100%{transform:translateY(0);}}
   @media (prefers-reduced-motion: reduce){
-    .donChunk{opacity:1; animation:none !important; transform:none !important;}
+    .donChunk{opacity:1; animation:none !important;}
+    .donChunk:not(.roleB){transform:none !important;}
+    .donSlot.charge::before,.donSlot.landed::after{display:none;}
+    #quizQuestion.donSink{animation:none;}
     button{transition:none;}
   }
+  /* クイズモード選択モーダル（タイトル画面の上に出す） */
+  #quizModeOverlay{z-index:50;}
+  .quizModeBtns{display:flex; flex-direction:column; gap:10px; margin-top:6px;}
+  .quizModeBtns button{
+    padding:16px; font-size:17px; font-weight:700; border-radius:14px; text-align:left;
+  }
+  .quizModeBtns button .desc{display:block; font-size:12px; font-weight:400; color:#6d6257; margin-top:3px;}
+  .quizModeBtns button.primary .desc{color:rgba(255,255,255,.85);}
+  .quizModeBtns button:disabled{opacity:.45; cursor:default;}
+  #quizModeMessage{font-size:13px; color:var(--maternal); min-height:18px; margin:4px 0 0;}
+  /* カウントダウン */
+  #countOverlay{
+    position:fixed; inset:0; z-index:45; display:none;
+    background:rgba(246,241,231,.72);
+    align-items:center; justify-content:center; flex-direction:column; gap:18px;
+    cursor:pointer; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none;
+  }
+  #countOverlay.open{display:flex;}
+  #countStamp{
+    width:150px; height:150px; border-radius:50%;
+    background:var(--maternal); color:#F6F1E7;
+    display:flex; align-items:center; justify-content:center;
+    font-family:var(--font-serif); font-weight:700; font-size:64px;
+    box-shadow:0 6px 0 rgba(36,33,30,.18); transform:rotate(-2deg);
+  }
+  #countStamp.start{font-size:44px; background:var(--paternal);}
+  #countStamp.pop{animation:countPop .3s cubic-bezier(.2,1.5,.4,1);}
+  @keyframes countPop{
+    0%{transform:scale(1.7) rotate(-5deg); opacity:0;}
+    60%{transform:scale(.95) rotate(-2deg); opacity:1;}
+    100%{transform:scale(1) rotate(-2deg); opacity:1;}
+  }
+  #countModeName{font-family:var(--font-serif); font-size:17px; font-weight:700; color:var(--ink);}
+  @media (prefers-reduced-motion: reduce){ #countStamp.pop{animation:none;} }
   #quizFeedback{text-align:center; font-size:15px; font-weight:700; min-height:22px; margin:4px 0;}
   #quizFeedback.ok{color:var(--descendant);}
   #quizFeedback.ng{color:var(--maternal);}
@@ -252,10 +334,8 @@
   </div>
   <div id="quizQuestion" aria-hidden="true">クイズの出題パターンを選んでね</div>
   <p id="quizQuestionSr" class="srOnly" role="status" aria-live="polite"></p>
-  <div id="quizPatterns">
-    <button id="btnQuizFromTree" type="button" class="primary">家系図から出題</button>
-    <button id="btnQuizFromRelation" type="button" class="primary">続柄だけで出題</button>
-    <button id="btnQuizTokugawa" type="button" class="primary" style="background:var(--gold);border-color:var(--gold)">徳川家クイズ</button>
+  <div id="quizPatterns" style="display:none">
+    <button id="btnQuizModeChange" type="button">モードを変える</button>
   </div>
   <div id="quizFeedback"></div>
   <div id="quizNextRow"><button id="btnQuizNext" type="button" class="primary">次の問題</button><button id="btnQuizRetry" type="button" class="primary">もう1回遊ぶ</button></div>
@@ -375,6 +455,30 @@
     <img id="pngPreview" alt="家系図のPNG画像">
     <div class="row"><button type="button" id="btnPngClose">閉じる</button></div>
   </div>
+</div>
+
+<div class="overlay" id="quizModeOverlay">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="quizModeTitle">
+    <h2 id="quizModeTitle">クイズモード</h2>
+    <p id="quizModeMessage"></p>
+    <div class="quizModeBtns">
+      <button id="btnQuizFromTree" type="button" class="primary">家系図から出題
+        <span class="desc" id="quizFromTreeDesc">登録した家系図から出題するよ</span></button>
+      <button id="btnQuizFromRelation" type="button" class="primary">続柄だけで出題
+        <span class="desc">サンプルの家系図で、続柄をたどる問題</span></button>
+      <button id="btnQuizTokugawa" type="button" class="primary" style="background:var(--gold);border-color:var(--gold)">徳川家クイズ
+        <span class="desc">家康の子孫72人の家系図で出題</span></button>
+    </div>
+    <span class="switchRow" style="margin:14px 0 0">演出
+      <span class="switch"><input type="checkbox" id="effectToggleModal" aria-label="クイズ演出のオン・オフ"><span class="track"></span></span>
+    </span>
+    <div class="row"><button type="button" id="btnQuizModeClose">閉じる</button></div>
+  </div>
+</div>
+
+<div id="countOverlay" aria-hidden="true">
+  <div id="countStamp">三</div>
+  <div id="countModeName"></div>
 </div>
 
 <div id="toast"></div>
@@ -3098,6 +3202,7 @@ function quizAnswerNames(persons, answerIds){
 
 /* ---------- クイズ「どん！」演出 ---------- */
 let donTimers = [], donAnimating = false;
+let quizInputLockUntil = 0; // 問題文表示完了直後の誤回答防止
 function chunkQuestion(text){
   // 「〇〇さん」「の」「いとこは？」のように助詞「の」で区切って積み上げる。
   // 名前に「の」が含まれても欠けないよう、名前部分（「〇〇さん」まで）は
@@ -3130,71 +3235,187 @@ function chunkQuestion(text){
   });
   return chunks;
 }
+// チャンクに役割を付ける: A=起点（藍の名札）、B=問われる続柄（朱の印判）、
+// mid=連鎖の途中、particle=「の」「は？」（墨で小さく）。色は役割に固定。
+function chunkRoles(text){
+  const chunks = chunkQuestion(text);
+  const roles = [];
+  const segIdx = chunks.map((c, i) => c === "の" ? -1 : i).filter(i => i >= 0);
+  chunks.forEach((chunk, i) => {
+    if (chunk === "の"){ roles.push({ text: chunk, role: "particle" }); return; }
+    const isFirst = i === segIdx[0], isLast = i === segIdx[segIdx.length - 1];
+    if (isLast && chunk.endsWith("は？") && chunk.length > 2){
+      roles.push({ text: chunk.slice(0, -2), role: "b" });
+      roles.push({ text: "は？", role: "particle" });
+    } else if (isFirst && segIdx.length >= 2){
+      roles.push({ text: chunk, role: "a" });
+    } else if (isLast && segIdx.length >= 2){
+      roles.push({ text: chunk, role: "b" });
+    } else {
+      roles.push({ text: chunk, role: segIdx.length >= 2 ? "mid" : "plain" });
+    }
+  });
+  return roles;
+}
 function finishDon(){
+  const wasAnimating = donAnimating;
   donTimers.forEach(clearTimeout); donTimers = [];
   donAnimating = false;
   const el = $("quizQuestion");
-  if (el) el.classList.add("donDone");
+  if (el){
+    el.classList.add("donDone");
+    el.classList.remove("donSink");
+    el.querySelectorAll(".donSlot.charge").forEach(n => n.classList.remove("charge"));
+  }
+  // スキップタップや着地直後のタップが回答にならないよう少しだけ入力を止める
+  if (wasAnimating) quizInputLockUntil = Date.now() + 180;
 }
-function showQuestionText(text, animate){
+function effectEnabled(){
+  if (state.effectOn === false) return false;
+  return !(typeof matchMedia !== "undefined" &&
+    matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+function showQuestionText(text, animate, opts){
   const el = $("quizQuestion");
   finishDon();
+  quizInputLockUntil = 0;
   el.classList.remove("donDone");
   const sr = $("quizQuestionSr");
   if (sr) sr.textContent = text; // 読み上げ専用要素に全文を入れる
-  const reduced = typeof matchMedia !== "undefined" &&
-    matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!animate || state.effectOn === false || reduced){
-    el.textContent = text;
+  const roles = chunkRoles(text);
+  el.textContent = "";
+  const nodes = roles.map(({ text: chunk, role }) => {
+    const span = document.createElement("span");
+    span.className = "donChunk role" + role.charAt(0).toUpperCase() + role.slice(1);
+    span.textContent = chunk;
+    span.setAttribute("aria-hidden", "true");
+    if (role === "b"){
+      // Bの場所を最初から確保し、溜めの影・着地の輪を重ねるための枠
+      const slot = document.createElement("span");
+      slot.className = "donSlot";
+      slot.appendChild(span);
+      el.appendChild(slot);
+      return { span, slot, role };
+    }
+    el.appendChild(span);
+    return { span, slot: null, role };
+  });
+  if (!animate || !effectEnabled()){
     el.classList.add("donDone");
     return;
   }
-  const chunks = chunkQuestion(text);
-  el.textContent = "";
-  const spans = chunks.map(chunk => {
-    const span = document.createElement("span");
-    span.className = "donChunk";
-    span.textContent = chunk;
-    span.setAttribute("aria-hidden", "true");
-    el.appendChild(span);
-    return span;
-  });
-  // 全体1.5秒以内。名前などは長め、助詞「の」は短めのリズム
-  const weights = chunks.map(c => c === "の" ? 0.45 : 1);
-  const totalWeight = weights.reduce((a, b) => a + b, 0);
-  const step = Math.min(340, 1150 / Math.max(totalWeight, 1));
-  let delay = 60;
+  // 溜め演出: A着地 →「の」フェード →（連鎖の途中）→ 影が集まる溜め →
+  // B着地（札が沈み、朱の輪）→「は？」。全体約1.5秒、最終問は溜め長め。
+  const chargeMs = opts && opts.final ? 460 : 340;
+  let t = 60;
   donAnimating = true;
-  spans.forEach((span, i) => {
-    donTimers.push(setTimeout(() => span.classList.add("donIn"), delay));
-    delay += step * weights[i];
+  nodes.forEach((node, i) => {
+    if (node.role === "b"){
+      const slot = node.slot;
+      donTimers.push(setTimeout(() => slot.classList.add("charge"), t));
+      t += chargeMs;
+      donTimers.push(setTimeout(() => {
+        slot.classList.remove("charge");
+        slot.classList.add("landed");
+        node.span.classList.add("donInB");
+        el.classList.remove("donSink");
+        void el.offsetWidth;
+        el.classList.add("donSink");
+      }, t));
+      t += 300;
+    } else if (node.role === "particle"){
+      const isHa = node.span.textContent === "は？";
+      donTimers.push(setTimeout(() => node.span.classList.add("donFade"), t));
+      t += isHa ? 140 : 140;
+    } else {
+      donTimers.push(setTimeout(() => node.span.classList.add("donInA"), t));
+      t += node.role === "a" ? 280 : 240;
+    }
   });
-  donTimers.push(setTimeout(finishDon, delay + 320));
+  donTimers.push(setTimeout(finishDon, t + 60));
+}
+
+/* ---------- クイズ開始カウントダウン ---------- */
+let cdTimers = [], cdActive = false, cdStartedAt = 0, cdDone = null;
+const QUIZ_MODE_NAMES = { tree: "家系図から出題", relation: "続柄だけで出題",
+                          tokugawa: "徳川家クイズ" };
+function finishCountdown(){
+  if (!cdActive) return;
+  cdTimers.forEach(clearTimeout); cdTimers = [];
+  cdActive = false;
+  $("countOverlay").classList.remove("open");
+  const done = cdDone; cdDone = null;
+  if (done) done();
+}
+function cancelCountdown(){
+  cdTimers.forEach(clearTimeout); cdTimers = [];
+  cdActive = false; cdDone = null;
+  const ov = $("countOverlay");
+  if (ov) ov.classList.remove("open");
+}
+// kind: "full"=三・二・一・開始！ / "startOnly"=開始！のみ
+function runCountdown(pattern, kind, done){
+  cancelCountdown();
+  if (!kind || !effectEnabled()){ done(); return; }
+  const steps = kind === "full"
+    ? [["三", 650, false], ["二", 650, false], ["一", 650, false], ["開始！", 450, true]]
+    : [["開始！", 450, true]];
+  const ov = $("countOverlay"), stamp = $("countStamp");
+  $("countModeName").textContent = QUIZ_MODE_NAMES[pattern] || "";
+  ov.classList.add("open");
+  cdActive = true;
+  cdStartedAt = Date.now();
+  cdDone = done;
+  let t = 0;
+  steps.forEach(([label, ms, isStart]) => {
+    cdTimers.push(setTimeout(() => {
+      stamp.textContent = label;
+      stamp.classList.toggle("start", isStart);
+      stamp.classList.remove("pop");
+      void stamp.offsetWidth;
+      stamp.classList.add("pop");
+    }, t));
+    t += ms;
+  });
+  cdTimers.push(setTimeout(finishCountdown, t));
 }
 function setMode(mode){
   appMode = mode;
   $("titleScreen").style.display = mode === "title" ? "flex" : "none";
   $("treeHeader").style.display = mode === "tree" ? "block" : "none";
   $("quizPanel").style.display = mode === "quiz" ? "block" : "none";
-  if (mode !== "quiz") quiz = null;
+  if (mode !== "quiz"){ quiz = null; cancelCountdown(); finishDon(); }
   selectedId = null;
   render();
   fitView();
 }
-function showQuizPatternSelect(message){
-  quiz = null;
-  $("quizProgress").textContent = "";
-  showQuestionText(message || "クイズの出題パターンを選んでね", false);
-  $("quizPatterns").style.display = "flex";
-  $("quizFeedback").textContent = "";
-  $("quizFeedback").className = "";
-  $("quizNextRow").style.visibility = "hidden";
-  $("btnQuizRetry").style.display = "none";
-  $("btnQuizNext").style.display = "";
-  render();
-  fitView();
+function syncEffectToggles(){
+  const on = state.effectOn !== false;
+  const a = $("effectToggle"), b = $("effectToggleModal");
+  if (a) a.checked = on;
+  if (b) b.checked = on;
 }
-function startQuiz(pattern){
+function openQuizModeModal(message){
+  const treeBtn = $("btnQuizFromTree");
+  const enough = !!state.centerId && state.persons.length >= 4;
+  treeBtn.disabled = !enough;
+  $("quizFromTreeDesc").textContent = enough
+    ? "登録した家系図から出題するよ"
+    : "家系図に4人以上登録すると遊べるよ";
+  $("quizModeMessage").textContent = message || "";
+  syncEffectToggles();
+  $("quizModeOverlay").classList.add("open");
+}
+function closeQuizModeModal(){
+  $("quizModeOverlay").classList.remove("open");
+}
+function showQuizPatternSelect(message){
+  // 出題できない場合はタイトルへ戻し、理由を添えてモード選択モーダルを開く
+  quiz = null;
+  setMode("title");
+  openQuizModeModal(message);
+}
+function startQuiz(pattern, opts){
   let persons, centerId;
   if (pattern === "relation"){
     const sample = sampleFamily();
@@ -3217,11 +3438,17 @@ function startQuiz(pattern){
   quiz = { pattern, persons, centerId, questions,
            index: 0, score: 0, answered: false, wrongId: null };
   $("quizPatterns").style.display = "none";
-  showQuizQuestion();
+  $("quizProgress").textContent = "";
+  $("quizFeedback").textContent = "";
+  $("quizFeedback").className = "";
+  $("quizNextRow").style.visibility = "hidden";
+  showQuestionText("", false);
   render();
   // 開始時だけ中心人物にフォーカスする。次の問題では表示位置を維持し、
   // 全体表示は「全体」ボタンで戻れる
   focusCenterView(centerId);
+  const kind = opts && opts.countdown !== undefined ? opts.countdown : "full";
+  runCountdown(pattern, kind, () => { if (quiz) showQuizQuestion(); });
 }
 function showQuizQuestion(){
   const q = quiz.questions[quiz.index];
@@ -3229,7 +3456,7 @@ function showQuizQuestion(){
   quiz.wrongId = null;
   $("quizProgress").textContent =
     (quiz.index + 1) + " / " + quiz.questions.length + "問　" + quiz.score + "点";
-  showQuestionText(q.text, true);
+  showQuestionText(q.text, true, { final: quiz.index + 1 >= quiz.questions.length });
   const notes = [];
   if (quiz.index === 0 && quiz.questions.length < 10)
     notes.push("全" + quiz.questions.length + "問だよ");
@@ -3245,6 +3472,7 @@ function showQuizQuestion(){
 }
 function answerQuiz(personId){
   if (!quiz || quiz.answered || !quiz.questions[quiz.index]) return;
+  if (cdActive || Date.now() < quizInputLockUntil) return;
   const q = quiz.questions[quiz.index];
   const names = quizAnswerNames(quiz.persons, q.answerIds);
   quiz.answered = true;
@@ -3395,18 +3623,29 @@ function init(){
     }, 10000);
   });
   $("btnModeTree").addEventListener("click", () => setMode("tree"));
-  $("btnModeQuiz").addEventListener("click", () => {
-    setMode("quiz");
-    showQuizPatternSelect();
+  $("btnModeQuiz").addEventListener("click", () => openQuizModeModal());
+  $("btnQuizModeClose").addEventListener("click", closeQuizModeModal);
+  $("quizModeOverlay").addEventListener("click", e => {
+    if (e.target === $("quizModeOverlay")) closeQuizModeModal();
+  });
+  $("btnQuizModeChange").addEventListener("click", () => openQuizModeModal());
+  $("countOverlay").addEventListener("click", () => {
+    if (Date.now() - cdStartedAt < 300) return; // 最初の300msは無視
+    finishCountdown();
   });
   $("btnTitle").addEventListener("click", () => setMode("title"));
   $("btnQuizTitle").addEventListener("click", () => setMode("title"));
-  $("btnQuizFromTree").addEventListener("click", () => startQuiz("tree"));
-  $("btnQuizFromRelation").addEventListener("click", () => startQuiz("relation"));
-  $("btnQuizTokugawa").addEventListener("click", () => startQuiz("tokugawa"));
+  const pickQuizMode = pattern => {
+    closeQuizModeModal();
+    setMode("quiz");
+    startQuiz(pattern, { countdown: "full" });
+  };
+  $("btnQuizFromTree").addEventListener("click", () => pickQuizMode("tree"));
+  $("btnQuizFromRelation").addEventListener("click", () => pickQuizMode("relation"));
+  $("btnQuizTokugawa").addEventListener("click", () => pickQuizMode("tokugawa"));
   $("btnQuizNext").addEventListener("click", nextQuiz);
   $("btnQuizRetry").addEventListener("click", () => {
-    if (quiz && quiz.pattern) startQuiz(quiz.pattern);
+    if (quiz && quiz.pattern) startQuiz(quiz.pattern, { countdown: "startOnly" });
   });
   $("btnQuizFit").addEventListener("click", fitView);
   $("btnQuizZoomIn").addEventListener("click", () => {
@@ -3496,11 +3735,14 @@ function init(){
   $("btnExportBroken").addEventListener("click", exportBroken);
   $("btnPngClose").addEventListener("click", () => $("pngOverlay").classList.remove("open"));
   $("pngOverlay").addEventListener("click", e => { if (e.target === $("pngOverlay")) $("pngOverlay").classList.remove("open"); });
-  $("effectToggle").addEventListener("change", e => {
+  const onEffectChange = e => {
     state.effectOn = e.target.checked;
     save();
-    if (!state.effectOn) finishDon();
-  });
+    syncEffectToggles();
+    if (!state.effectOn){ finishDon(); finishCountdown(); }
+  };
+  $("effectToggle").addEventListener("change", onEffectChange);
+  $("effectToggleModal").addEventListener("change", onEffectChange);
   $("quizQuestion").addEventListener("click", () => { if (donAnimating) finishDon(); });
   window.addEventListener("resize", applyView);
   document.addEventListener("keydown", e => {
@@ -3521,7 +3763,7 @@ if (typeof module !== "undefined" && module.exports){
                      sampleFamily, tokugawaFamily, quizPoolFromTree, quizPoolFromRelation,
                      generateQuizQuestions, quizExpandSteps, quizStep,
                      birthOrderLabels, quizAnswerNames, QUIZ_TERM_GROUPS,
-                     quizFocusView, exportData, validateImportedData, chunkQuestion, deletePerson,
+                     quizFocusView, exportData, validateImportedData, chunkQuestion, chunkRoles, deletePerson,
                      APP_VERSION, EXPORT_FORMAT_VERSION };
 }
 </script>
