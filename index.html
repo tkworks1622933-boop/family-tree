@@ -3,18 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>家系図作成ツール</title>
+<meta name="description" content="名前と関係を登録して家系図を作り、続柄クイズでも遊べる無料ツール。入力内容は端末のブラウザ内に保存され、サーバーへ送信されません。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="家系図作成ツール｜作って、遊べる家系図">
+<meta property="og:description" content="家系図を作ってPNG保存。登録した家系図や徳川家で続柄クイズも遊べます。">
+<meta property="og:url" content="https://tkworks1622933-boop.github.io/family-tree/">
+<meta property="og:image" content="https://tkworks1622933-boop.github.io/family-tree/icon.svg">
+<meta name="twitter:card" content="summary">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<title>家系図作成ツール｜作って、遊べる家系図</title>
 <style>
   :root{
-    --bg:#faf6ee; --ink:#33302a; --panel:#fffdf7; --line:#d8cfbc;
-    --paternal:#2f4b7c; --maternal:#b03a2e; --spouse:#6b4e9e;
-    --descendant:#2e7d5b; --neutral:#6d6257; --accent:#2e7d5b;
+    --bg:#F6F1E7; --ink:#24211E; --panel:#FCF9F2; --line:#d8cfbc;
+    --paternal:#1E4E79; --maternal:#C83E2B; --spouse:#6b4e9e;
+    --descendant:#2e7d5b; --neutral:#6d6257; --accent:#2e7d5b; --gold:#B5892E;
+    --font-body:"Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
+    --font-serif:"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho",serif;
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
-  html,body{margin:0; padding:0; height:100%; overflow:hidden;}
+  html,body{margin:0; padding:0; height:100%; height:100dvh; overflow:hidden;}
   body{
-    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
-    background:var(--bg); color:var(--ink);
+    font-family:var(--font-body);
+    background-color:var(--bg); color:var(--ink);
+    /* ごく薄い青海波（差し替え可能なCSSパターン） */
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='28' viewBox='0 0 56 28'%3E%3Cg fill='none' stroke='%231E4E79' stroke-opacity='0.055'%3E%3Ccircle cx='0' cy='28' r='27'/%3E%3Ccircle cx='0' cy='28' r='19'/%3E%3Ccircle cx='0' cy='28' r='11'/%3E%3Ccircle cx='56' cy='28' r='27'/%3E%3Ccircle cx='56' cy='28' r='19'/%3E%3Ccircle cx='56' cy='28' r='11'/%3E%3Ccircle cx='28' cy='28' r='27'/%3E%3Ccircle cx='28' cy='28' r='19'/%3E%3Ccircle cx='28' cy='28' r='11'/%3E%3C/g%3E%3C/svg%3E");
     display:flex; flex-direction:column;
   }
   header{
@@ -27,8 +44,10 @@
     font:inherit; font-size:14px; border:1px solid var(--line);
     background:#fff; color:var(--ink); border-radius:999px;
     padding:7px 13px; cursor:pointer; touch-action:manipulation;
+    min-height:44px; box-shadow:0 2px 0 rgba(36,33,30,.14);
+    transition:transform .06s, box-shadow .06s, background .15s;
   }
-  button:active{background:#f0e9d8;}
+  button:active{background:#f0e9d8; transform:translateY(2px); box-shadow:0 0 0 rgba(36,33,30,0);}
   button.primary{background:var(--accent); border-color:var(--accent); color:#fff; font-weight:700;}
   button.danger{color:#b03a2e; border-color:#e3b7b0;}
   .legend{display:flex; gap:12px; flex-wrap:wrap; margin-top:6px; font-size:12px; color:#6d6257; align-items:center;}
@@ -46,8 +65,8 @@
   #stage svg{position:absolute; inset:0; width:100%; height:100%; display:block;}
   .node{cursor:pointer;}
   .node text{pointer-events:none; user-select:none;}
-  .cardName{font-family:"Hiragino Mincho ProN","Yu Mincho",serif; font-size:16px; fill:#33302a;}
-  .chipText{font-size:11px; font-weight:700; fill:#fff;}
+  .cardName{font-family:var(--font-body); font-weight:500; font-size:16px; fill:#24211E;}
+  .chipText{font-family:var(--font-body); font-size:11px; font-weight:700; fill:#fff; letter-spacing:.04em;}
   .cardMeta{font-size:11px; fill:#6d6257;}
   .frameLabel{font-size:14px; font-weight:700;}
   .frameSub{font-size:9px; fill:#8a7f6d;}
@@ -56,7 +75,7 @@
     position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:20px;
   }
   #empty .box{background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:22px; width:min(360px,100%); text-align:center;}
-  #empty h1{font-size:18px; margin:0 0 14px; font-family:"Hiragino Mincho ProN","Yu Mincho",serif;}
+  #empty h1{font-size:18px; margin:0 0 14px; font-family:var(--font-serif);}
   #empty input{width:100%; font:inherit; font-size:16px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:12px;}
   #empty button{width:100%; padding:12px;}
 
@@ -65,7 +84,7 @@
     padding:10px; z-index:5;
   }
   #bottomBar .who{display:flex; align-items:center; gap:8px; margin-bottom:8px;}
-  #bottomBar .who .nm{font-size:17px; font-weight:700; font-family:"Hiragino Mincho ProN","Yu Mincho",serif;}
+  #bottomBar .who .nm{font-size:17px; font-weight:700; font-family:var(--font-serif);}
   #bottomBar .who .rel{font-size:11px; font-weight:700; color:#fff; border-radius:999px; padding:2px 9px;}
   #bottomBar .actions{display:flex; gap:6px;}
   #bottomBar .actions button{flex:1; padding:10px 2px; font-size:13px; white-space:nowrap;}
@@ -88,17 +107,17 @@
   .chips{display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;}
   .chip{
     border:1px solid var(--line); background:#fff; border-radius:999px;
-    padding:7px 14px; font-size:14px; cursor:pointer;
+    padding:7px 14px; font-size:14px; cursor:pointer; min-height:44px;
   }
   .chip.on{background:var(--ink); color:#fff; border-color:var(--ink); font-weight:700;}
   .chip:disabled{opacity:.35; cursor:default;}
   .sheet .row{display:flex; gap:8px; margin-top:18px;}
   .sheet .row button{flex:1; padding:12px;}
-  .detailToggle{margin-top:14px; font-size:13px; color:#6d6257; background:none; border:none; padding:4px 0; cursor:pointer;}
+  .detailToggle{margin-top:14px; font-size:13px; color:#6d6257; background:none; border:none; padding:4px 0; cursor:pointer; min-height:44px; box-shadow:none;}
   .hint{font-size:12px; color:#8a7f6d; margin-top:6px;}
 
   #listSheet .item{display:flex; align-items:center; gap:8px; padding:9px 2px; border-bottom:1px solid #eee5d2;}
-  #listSheet .item .nm{font-family:"Hiragino Mincho ProN","Yu Mincho",serif; font-size:16px;}
+  #listSheet .item .nm{font-family:var(--font-serif); font-size:16px;}
   #listSheet .item .rel{font-size:11px; font-weight:700; color:#fff; border-radius:999px; padding:2px 9px;}
   #toast{
     position:fixed; left:50%; bottom:90px; transform:translateX(-50%);
@@ -108,7 +127,7 @@
   }
   #toast button{
     background:none; border:none; color:#ffd98a; font-size:13px; font-weight:700;
-    padding:2px 2px; cursor:pointer;
+    padding:2px 6px; cursor:pointer; min-height:44px; box-shadow:none;
   }
   #titleScreen{
     position:fixed; inset:0; z-index:40; background:var(--bg);
@@ -116,7 +135,7 @@
   }
   #titleScreen .box{width:min(380px,100%); text-align:center;}
   #titleScreen h1{
-    font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
+    font-family:var(--font-serif);
     font-size:30px; margin:0 0 8px; letter-spacing:.08em;
   }
   #titleScreen .sub{font-size:13px; color:#6d6257; margin:0 0 26px;}
@@ -134,9 +153,22 @@
   #quizPanel .spacer{flex:1;}
   #quizProgress{font-size:13px; color:#6d6257; font-weight:700;}
   #quizQuestion{
-    font-family:"Hiragino Mincho ProN","Yu Mincho",serif;
-    font-size:22px; font-weight:700; text-align:center; margin:12px 0 4px;
-    min-height:32px;
+    font-family:var(--font-serif);
+    font-size:24px; font-weight:700; text-align:center; margin:12px 0 4px;
+    min-height:72px; display:flex; align-items:center; justify-content:center;
+    flex-wrap:wrap; line-height:1.35; cursor:pointer;
+  }
+  .donChunk{display:inline-block; opacity:0;}
+  .donChunk.donIn{animation:donIn .3s cubic-bezier(.2,1.6,.4,1) forwards;}
+  #quizQuestion.donDone .donChunk{opacity:1; animation:none; transform:none;}
+  @keyframes donIn{
+    0%{opacity:0; transform:scale(2.1) translateY(-6px);}
+    60%{opacity:1; transform:scale(.94) translateY(1px);}
+    100%{opacity:1; transform:scale(1) translateY(0);}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .donChunk{opacity:1; animation:none !important; transform:none !important;}
+    button{transition:none;}
   }
   #quizFeedback{text-align:center; font-size:15px; font-weight:700; min-height:22px; margin:4px 0;}
   #quizFeedback.ok{color:var(--descendant);}
@@ -146,6 +178,18 @@
   #quizNextRow{display:flex; visibility:hidden; justify-content:center; gap:8px; margin-top:6px; min-height:44px;}
   #btnQuizNext{padding:11px 28px; font-size:15px;}
   #btnQuizRetry{padding:11px 28px; font-size:15px; display:none;}
+  #titleScreen .subMenu{display:flex; gap:8px; justify-content:center; margin-top:18px; flex-wrap:wrap;}
+  #titleScreen .subMenu button{font-size:13px; padding:8px 14px;}
+  #titleScreen .version{font-size:11px; color:#8a7f6d; margin-top:16px;}
+  #titleScreen .version a{color:#8a7f6d;}
+  .infoBody{font-size:14px; line-height:1.75;}
+  .infoBody h3{font-family:var(--font-serif); font-size:15px; margin:18px 0 4px;}
+  .infoBody p,.infoBody li{margin:4px 0;}
+  .infoBody ol,.infoBody ul{margin:4px 0; padding-left:22px;}
+  .dataBtns{display:flex; flex-direction:column; gap:10px; margin-top:14px;}
+  .dataBtns button{padding:13px; font-size:15px;}
+  #pngOverlay img{max-width:100%; max-height:70dvh; display:block; margin:0 auto; border:1px solid var(--line); border-radius:10px;}
+  .srOnly{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap;}
 </style>
 </head>
 <body>
@@ -157,12 +201,20 @@
       <button id="btnModeTree" type="button"><span class="no">1</span>家系図を作る</button>
       <button id="btnModeQuiz" type="button"><span class="no">2</span>クイズモード</button>
     </div>
+    <div class="subMenu">
+      <button id="btnInfo" type="button">使い方・プライバシー</button>
+      <button id="btnDataTitle" type="button">データ管理</button>
+    </div>
+    <p class="version">バージョン <span id="appVersion"></span>　
+      <a href="https://github.com/tkworks1622933-boop/family-tree/issues" target="_blank" rel="noopener noreferrer">不具合・要望はこちら</a><br>
+      ※家族の実名は書かないでください</p>
   </div>
 </div>
 <header id="treeHeader">
   <div class="toolbar">
     <button id="btnTitle" type="button">タイトル</button>
     <button id="btnList" type="button">一覧</button>
+    <button id="btnData" type="button">データ</button>
     <div class="spacer"></div>
     <button id="btnZoomOut" type="button" aria-label="縮小">−</button>
     <button id="btnZoomIn" type="button" aria-label="拡大">＋</button>
@@ -170,8 +222,8 @@
     <button id="btnPng" type="button" class="primary">PNG保存</button>
   </div>
   <div class="legend">
-    <span><span class="dot" style="background:#e8eef7;border-color:var(--paternal)"></span>父方</span>
-    <span><span class="dot" style="background:#fbeae6;border-color:var(--maternal)"></span>母方</span>
+    <span><span class="dot" style="background:#e3ecf4;border-color:var(--paternal)"></span>父方</span>
+    <span><span class="dot" style="background:#f9e8e3;border-color:var(--maternal)"></span>母方</span>
     <span><span class="dot" style="background:#efe9f7;border-color:var(--spouse)"></span>配偶者側</span>
     <span><span class="dot" style="background:#e6f2ea;border-color:var(--descendant)"></span>子孫</span>
     <span><span class="dot" style="background:#e6f2ea;border-color:var(--descendant)"></span>中心</span>
@@ -187,15 +239,18 @@
     <button id="btnQuizTitle" type="button">タイトル</button>
     <div class="spacer"></div>
     <span id="quizProgress"></span>
+    <span class="switchRow">演出
+      <span class="switch"><input type="checkbox" id="effectToggle" aria-label="クイズ演出のオン・オフ"><span class="track"></span></span>
+    </span>
     <button id="btnQuizZoomOut" type="button" aria-label="縮小">−</button>
     <button id="btnQuizZoomIn" type="button" aria-label="拡大">＋</button>
     <button id="btnQuizFit" type="button">全体</button>
   </div>
-  <div id="quizQuestion">クイズの出題パターンを選んでね</div>
+  <div id="quizQuestion" role="status" aria-live="polite">クイズの出題パターンを選んでね</div>
   <div id="quizPatterns">
     <button id="btnQuizFromTree" type="button" class="primary">家系図から出題</button>
     <button id="btnQuizFromRelation" type="button" class="primary">続柄だけで出題</button>
-    <button id="btnQuizTokugawa" type="button" class="primary">徳川家クイズ</button>
+    <button id="btnQuizTokugawa" type="button" class="primary" style="background:var(--gold);border-color:var(--gold)">徳川家クイズ</button>
   </div>
   <div id="quizFeedback"></div>
   <div id="quizNextRow"><button id="btnQuizNext" type="button" class="primary">次の問題</button><button id="btnQuizRetry" type="button" class="primary">もう1回遊ぶ</button></div>
@@ -263,15 +318,69 @@
   </div>
 </div>
 
+<div class="overlay" id="infoOverlay">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="infoTitle">
+    <h2 id="infoTitle">使い方・プライバシー</h2>
+    <div class="infoBody">
+      <h3>使い方（3ステップ）</h3>
+      <ol>
+        <li>図中の「＋父」「＋母」などの枠をタップする</li>
+        <li>名前を入力して登録する（名前不明でも登録できます）</li>
+        <li>「PNG保存」で家系図を画像として保存する</li>
+      </ol>
+      <p>追加入力枠を長押しすると、その枠を消せます。人物をタップすると編集や、配偶者・親・子の追加ができます。</p>
+      <h3>プライバシー</h3>
+      <ul>
+        <li>入力内容はこの端末のブラウザ内（localStorage）に保存され、サーバーへ送信されません。</li>
+        <li>ブラウザのデータ削除や、長期間未使用の場合にデータが消えることがあります。大切な家系図は「データ管理」からJSON書き出しでバックアップしてください。</li>
+        <li>家族の名前は個人情報です。PNG画像を共有するときは、相手や公開範囲に配慮してください。</li>
+        <li>フォント（Google Fonts）を読み込むため、表示時にGoogleへ通信が発生します。入力した名前などがGoogleへ送られることはありません。</li>
+      </ul>
+      <h3>徳川家クイズについて</h3>
+      <p>徳川家の系譜は、徳川記念財団「徳川宗家略系図」や岡崎市観光協会の資料などを参考に作成しています。生年や続柄には諸説ある場合があり、養子による継承は血縁の線ではつながず、チップのメモで示しています。</p>
+      <h3>不具合・要望</h3>
+      <p><a href="https://github.com/tkworks1622933-boop/family-tree/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> へどうぞ。家族の実名は書かないでください。</p>
+    </div>
+    <div class="row"><button type="button" id="btnInfoClose">閉じる</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="dataOverlay">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dataTitle">
+    <h2 id="dataTitle">データ管理</h2>
+    <div class="infoBody">
+      <p>家系図データはこの端末のブラウザ内に保存されています。機種変更やブラウザのデータ削除に備えて、JSONファイルでバックアップできます。</p>
+    </div>
+    <div class="dataBtns">
+      <button type="button" id="btnExportJson" class="primary">JSONで書き出す（バックアップ）</button>
+      <button type="button" id="btnImportJson">JSONを読み込む</button>
+      <input type="file" id="importFile" accept=".json,application/json" class="srOnly" aria-label="読み込むJSONファイル">
+      <button type="button" id="btnDeleteAll" class="danger">家系図データをすべて削除</button>
+    </div>
+    <div class="row"><button type="button" id="btnDataClose">閉じる</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="pngOverlay">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pngTitle">
+    <h2 id="pngTitle">画像を保存</h2>
+    <div class="infoBody"><p>画像を長押しして「写真に追加」などで保存してください。</p></div>
+    <img id="pngPreview" alt="家系図のPNG画像">
+    <div class="row"><button type="button" id="btnPngClose">閉じる</button></div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script>
 "use strict";
 /* 家系図作成ツール（静的版）: データは localStorage に保存 */
 const STORAGE_KEY = "family-tree-pages-v1";
+const APP_VERSION = "1.0.0";
+const EXPORT_FORMAT_VERSION = 1;
 const CARD_W = 124, CARD_H = 66, GAP_X = 26, ROW_H = 122, COUPLE_GAP = 14;
 
-let state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [] };
+let state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [], effectOn: true };
 let selectedId = null;
 let view = { x: 0, y: 0, k: 1 };
 let layoutCache = null; // {nodes, units, groups, bounds}
@@ -537,12 +646,12 @@ function classifySides(persons, centerId, ctx){
   return side;
 }
 const SIDE_STYLE = {
-  paternal:   { chip:"#2f4b7c", card:"#e8eef7", border:"#2f4b7c" },
-  maternal:   { chip:"#b03a2e", card:"#fbeae6", border:"#b03a2e" },
-  spouse:     { chip:"#6b4e9e", card:"#efe9f7", border:"#6b4e9e" },
-  descendant: { chip:"#2e7d5b", card:"#e6f2ea", border:"#2e7d5b" },
-  center:     { chip:"#2e7d5b", card:"#e6f2ea", border:"#2e7d5b" },
-  neutral:    { chip:"#6d6257", card:"#f1ece3", border:"#6d6257" }
+  paternal:   { chip:"#1E4E79", card:"#FCF9F2", border:"#1E4E79" },
+  maternal:   { chip:"#C83E2B", card:"#FCF9F2", border:"#C83E2B" },
+  spouse:     { chip:"#6b4e9e", card:"#FCF9F2", border:"#6b4e9e" },
+  descendant: { chip:"#2e7d5b", card:"#FCF9F2", border:"#2e7d5b" },
+  center:     { chip:"#2e7d5b", card:"#FCF9F2", border:"#2e7d5b" },
+  neutral:    { chip:"#6d6257", card:"#FCF9F2", border:"#6d6257" }
 };
 
 /* ---------- 世代 ---------- */
@@ -1614,11 +1723,19 @@ function normalizeState(data){
   const hiddenFrames = Array.isArray(data.hiddenFrames)
     ? [...new Set(data.hiddenFrames.filter(id => typeof id === "string" && id.startsWith("f:")))]
     : [];
-  return { persons, centerId, showFrames: data.showFrames !== false, hiddenFrames };
+  return { persons, centerId, showFrames: data.showFrames !== false, hiddenFrames,
+           effectOn: data.effectOn !== false };
 }
+let brokenRaw = null; // 破損データの退避（復旧用）
 function save(){
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); return true; }
-  catch (e) { toast("保存できませんでした"); return false; }
+  catch (e) {
+    const quota = e && (e.name === "QuotaExceededError" || e.code === 22 || e.code === 1014);
+    toast(quota
+      ? "保存容量が不足しています。データ管理からJSONで書き出してバックアップしてください"
+      : "保存できませんでした。データ管理からJSONで書き出してください");
+    return false;
+  }
 }
 function load(){
   let raw = null;
@@ -1627,10 +1744,93 @@ function load(){
     if (raw) state = normalizeState(JSON.parse(raw));
   } catch (e) {
     // 破損データを上書きで失わないよう別キーに退避してから開始する
+    brokenRaw = raw;
     try { if (raw) localStorage.setItem(STORAGE_KEY + ":broken", raw); } catch (e2) {}
-    state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [] };
-    setTimeout(() => toast("保存データを読み込めなかったため退避しました"), 0);
+    state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [], effectOn: true };
   }
+}
+/* ---------- JSON書き出し／読み込み ---------- */
+function exportData(){
+  return { app: "family-tree", formatVersion: EXPORT_FORMAT_VERSION,
+           appVersion: APP_VERSION, exportedAt: new Date().toISOString(),
+           data: { persons: state.persons, centerId: state.centerId,
+                   showFrames: state.showFrames, hiddenFrames: state.hiddenFrames,
+                   effectOn: state.effectOn } };
+}
+function validateImportedData(parsed){
+  // 失敗時は例外を投げ、既存データには触れない
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw new Error("JSONの形式が正しくありません");
+  let data = parsed;
+  if (parsed.app != null || parsed.formatVersion != null || parsed.data != null){
+    if (parsed.app !== "family-tree")
+      throw new Error("このアプリの書き出しファイルではありません");
+    if (!Number.isInteger(parsed.formatVersion) ||
+        parsed.formatVersion < 1 || parsed.formatVersion > EXPORT_FORMAT_VERSION)
+      throw new Error("対応していないバージョンのファイルです");
+    data = parsed.data;
+  }
+  if (!data || typeof data !== "object" || !Array.isArray(data.persons))
+    throw new Error("家系図データが見つかりません");
+  if (data.persons.length > 500)
+    throw new Error("人数が多すぎます（上限500人）");
+  const ids = new Set();
+  const isYear = v => v == null || (Number.isInteger(v) && v >= -3000 && v <= 3000);
+  data.persons.forEach((raw, i) => {
+    const at = (i + 1) + "人目のデータ";
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error(at + "が正しくありません");
+    if (typeof raw.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(raw.id))
+      throw new Error(at + "のIDが正しくありません");
+    if (ids.has(raw.id)) throw new Error("IDが重複しています");
+    ids.add(raw.id);
+    if (raw.name != null && (typeof raw.name !== "string" || raw.name.length > 100))
+      throw new Error(at + "の名前が長すぎます");
+    if (raw.memo != null && (typeof raw.memo !== "string" || raw.memo.length > 1000))
+      throw new Error(at + "のメモが長すぎます");
+    if (raw.gender != null && !["", "m", "f"].includes(raw.gender))
+      throw new Error(at + "の性別が正しくありません");
+    if (!isYear(raw.birth) || !isYear(raw.death))
+      throw new Error(at + "の生年・没年が正しくありません");
+    ["fatherId", "motherId", "seniorityRef"].forEach(k => {
+      if (raw[k] != null && typeof raw[k] !== "string")
+        throw new Error(at + "の関係データが正しくありません");
+    });
+    if (raw.spouseIds != null &&
+        (!Array.isArray(raw.spouseIds) || raw.spouseIds.length > 20 ||
+         raw.spouseIds.some(id => typeof id !== "string")))
+      throw new Error(at + "の配偶者データが正しくありません");
+    if (raw.seniority != null && !["", "elder", "younger"].includes(raw.seniority))
+      throw new Error(at + "の続柄データが正しくありません");
+  });
+  data.persons.forEach(raw => {
+    [raw.fatherId, raw.motherId, raw.seniorityRef, ...(raw.spouseIds || [])]
+      .forEach(ref => {
+        if (ref != null && !ids.has(ref))
+          throw new Error("存在しない人物への参照があります");
+      });
+    if (raw.fatherId === raw.id || raw.motherId === raw.id)
+      throw new Error("自分が自分の親になっています");
+  });
+  if (data.centerId != null && !ids.has(data.centerId))
+    throw new Error("中心の人が見つかりません");
+  if (data.hiddenFrames != null &&
+      (!Array.isArray(data.hiddenFrames) || data.hiddenFrames.length > 2000 ||
+       data.hiddenFrames.some(id => typeof id !== "string" || id.length > 200)))
+    throw new Error("表示設定が正しくありません");
+  // 親子循環の検出（祖先をたどって自分に戻らないこと）
+  const map = new Map(data.persons.map(raw => [raw.id, raw]));
+  const visiting = new Set(), done = new Set();
+  const visit = id => {
+    if (done.has(id)) return;
+    if (visiting.has(id)) throw new Error("親子関係が循環しています");
+    visiting.add(id);
+    const raw = map.get(id);
+    [raw.fatherId, raw.motherId].forEach(pid => { if (pid) visit(pid); });
+    visiting.delete(id); done.add(id);
+  };
+  data.persons.forEach(raw => visit(raw.id));
+  return normalizeState(data);
 }
 
 /* ---------- 描画 ---------- */
@@ -1728,15 +1928,26 @@ function render(){
         if (quiz.questions[quiz.index].answerIds.includes(n.personId)){
           stroke = "#2e7d5b"; strokeW = 4;
         } else if (quiz.wrongId === n.personId){
-          stroke = "#b03a2e"; strokeW = 4;
+          stroke = "#C83E2B"; strokeW = 4;
         }
       }
-      html += '<g class="node" data-person="' + n.personId + '">' +
+      // 正誤は色だけでなく○×でも示す
+      let mark = "";
+      if (appMode === "quiz" && quiz && quiz.answered && quiz.questions[quiz.index]){
+        if (quiz.questions[quiz.index].answerIds.includes(n.personId))
+          mark = '<text x="' + (n.x + CARD_W - 13) + '" y="' + (n.y + 20) + '" font-size="17" font-weight="700" fill="#2e7d5b" text-anchor="middle">○</text>';
+        else if (quiz.wrongId === n.personId)
+          mark = '<text x="' + (n.x + CARD_W - 13) + '" y="' + (n.y + 20) + '" font-size="17" font-weight="700" fill="#C83E2B" text-anchor="middle">×</text>';
+      }
+      html += '<g class="node" data-person="' + esc(n.personId) + '">' +
         '<rect x="' + n.x + '" y="' + n.y + '" width="' + CARD_W + '" height="' + CARD_H +
-          '" rx="12" fill="' + cm.st.card + '" stroke="' + stroke + '" stroke-width="' + strokeW + '"/>' +
+          '" rx="10" fill="' + cm.st.card + '" stroke="' + stroke + '" stroke-width="' + strokeW + '"/>' +
+        '<rect x="' + (n.x + 10) + '" y="' + n.y + '" width="' + (CARD_W - 20) + '" height="5" rx="2.5" fill="' + cm.st.border + '"/>' +
         (hideChip ? "" :
-          '<rect x="' + (n.cx - cm.chipW / 2) + '" y="' + (n.y + 7) + '" width="' + cm.chipW + '" height="18" rx="9" fill="' + cm.st.chip + '"/>' +
-          '<text class="chipText" font-size="' + cm.chipFont + '" x="' + n.cx + '" y="' + (n.y + 20) + '" text-anchor="middle">' + esc(cm.label) + '</text>') +
+          '<g transform="rotate(-2 ' + n.cx + ' ' + (n.y + 17) + ')">' +
+          '<rect x="' + (n.cx - cm.chipW / 2) + '" y="' + (n.y + 8) + '" width="' + cm.chipW + '" height="18" rx="4" fill="' + cm.st.chip + '"/>' +
+          '<text class="chipText" font-size="' + cm.chipFont + '" x="' + n.cx + '" y="' + (n.y + 21) + '" text-anchor="middle">' + esc(cm.label) + '</text></g>') +
+        mark +
         '<text class="cardName" font-size="' + cm.nameFont + '" x="' + n.cx + '" y="' + (n.y + (metaText ? (hideChip ? 34 : 44) : (hideChip ? 40 : 50))) + '" text-anchor="middle">' + esc(cm.name) + '</text>' +
         (metaText ?
           '<text class="cardMeta" x="' + n.cx + '" y="' + (n.y + 59) + '" text-anchor="middle">' + esc(metaText) + '</text>' : "") +
@@ -2124,9 +2335,9 @@ function savePng(){
   const ctx = canvas.getContext("2d");
   if (!ctx){ toast("画像を作れませんでした"); return; }
   ctx.scale(scale, scale);
-  ctx.fillStyle = "#faf6ee"; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "#33302a";
-  ctx.font = "26px 'Hiragino Mincho ProN','Yu Mincho',serif";
+  ctx.fillStyle = "#F6F1E7"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#24211E";
+  ctx.font = "700 26px 'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho',serif";
   ctx.textAlign = "left"; ctx.textBaseline = "middle";
   ctx.fillText("家系図", pad, pad - 8);
   ctx.save();
@@ -2138,17 +2349,19 @@ function savePng(){
   });
   personNodes.forEach(n => {
     const cm = cardModel(n, lay.ctx.map);
-    roundRect(ctx, n.x, n.y, CARD_W, CARD_H, 12);
+    roundRect(ctx, n.x, n.y, CARD_W, CARD_H, 10);
     ctx.fillStyle = cm.st.card; ctx.fill();
     ctx.strokeStyle = cm.st.border; ctx.lineWidth = 1.6; ctx.stroke();
-    roundRect(ctx, n.cx - cm.chipW / 2, n.y + 7, cm.chipW, 18, 9);
+    roundRect(ctx, n.x + 10, n.y, CARD_W - 20, 5, 2.5);
+    ctx.fillStyle = cm.st.border; ctx.fill();
+    roundRect(ctx, n.cx - cm.chipW / 2, n.y + 8, cm.chipW, 18, 4);
     ctx.fillStyle = cm.st.chip; ctx.fill();
     ctx.fillStyle = "#fff";
-    ctx.font = "bold " + cm.chipFont + "px 'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif";
+    ctx.font = "700 " + cm.chipFont + "px 'Zen Kaku Gothic New','Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(cm.label, n.cx, n.y + 16.5);
-    ctx.fillStyle = "#33302a";
-    ctx.font = cm.nameFont + "px 'Hiragino Mincho ProN','Yu Mincho',serif";
+    ctx.fillText(cm.label, n.cx, n.y + 17.5);
+    ctx.fillStyle = "#24211E";
+    ctx.font = "500 " + cm.nameFont + "px 'Zen Kaku Gothic New','Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif";
     ctx.fillText(cm.name, n.cx, n.y + 45);
   });
   ctx.restore();
@@ -2164,6 +2377,18 @@ function savePng(){
         if (e && e.name === "AbortError") return;
         // 共有に失敗したらダウンロードにフォールバック
       }
+    }
+    const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (isIos){
+      // iPhoneではダウンロードが効きにくいので、長押し保存用の画像を表示する
+      const url = URL.createObjectURL(blob);
+      const img = $("pngPreview");
+      if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+      img.dataset.url = url;
+      img.src = url;
+      $("pngOverlay").classList.add("open");
+      return;
     }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -2277,6 +2502,7 @@ function initInteractions(){
     if (e.target.closest && e.target.closest("#empty")) return;
     const g = downNode; downNode = null;
     if (appMode === "quiz"){
+      if (donAnimating){ finishDon(); return; } // スキップのタップは回答にしない
       if (g && g.dataset.person) answerQuiz(g.dataset.person);
       return;
     }
@@ -2817,6 +3043,62 @@ function quizAnswerNames(persons, answerIds){
   return names.join("、または ");
 }
 
+/* ---------- クイズ「どん！」演出 ---------- */
+let donTimers = [], donAnimating = false;
+function chunkQuestion(text){
+  // 「〇〇」「の」「いとこは？」のように、助詞「の」で区切って積み上げる
+  const t = String(text || "");
+  if (!t.endsWith("は？")) return [t];
+  const core = t.slice(0, -2);
+  const parts = core.split("の").filter(x => x !== "");
+  if (parts.length < 2) return [t];
+  const chunks = [];
+  parts.forEach((part, i) => {
+    chunks.push(i === parts.length - 1 ? part + "は？" : part);
+    if (i < parts.length - 1) chunks.push("の");
+  });
+  return chunks;
+}
+function finishDon(){
+  donTimers.forEach(clearTimeout); donTimers = [];
+  donAnimating = false;
+  const el = $("quizQuestion");
+  if (el) el.classList.add("donDone");
+}
+function showQuestionText(text, animate){
+  const el = $("quizQuestion");
+  finishDon();
+  el.classList.remove("donDone");
+  el.setAttribute("aria-label", text); // 読み上げ用は全文
+  const reduced = typeof matchMedia !== "undefined" &&
+    matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!animate || state.effectOn === false || reduced){
+    el.textContent = text;
+    el.classList.add("donDone");
+    return;
+  }
+  const chunks = chunkQuestion(text);
+  el.textContent = "";
+  const spans = chunks.map(chunk => {
+    const span = document.createElement("span");
+    span.className = "donChunk";
+    span.textContent = chunk;
+    span.setAttribute("aria-hidden", "true");
+    el.appendChild(span);
+    return span;
+  });
+  // 全体1.5秒以内。名前などは長め、助詞「の」は短めのリズム
+  const weights = chunks.map(c => c === "の" ? 0.45 : 1);
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const step = Math.min(340, 1150 / Math.max(totalWeight, 1));
+  let delay = 60;
+  donAnimating = true;
+  spans.forEach((span, i) => {
+    donTimers.push(setTimeout(() => span.classList.add("donIn"), delay));
+    delay += step * weights[i];
+  });
+  donTimers.push(setTimeout(finishDon, delay + 320));
+}
 function setMode(mode){
   appMode = mode;
   $("titleScreen").style.display = mode === "title" ? "flex" : "none";
@@ -2830,7 +3112,7 @@ function setMode(mode){
 function showQuizPatternSelect(message){
   quiz = null;
   $("quizProgress").textContent = "";
-  $("quizQuestion").textContent = message || "クイズの出題パターンを選んでね";
+  showQuestionText(message || "クイズの出題パターンを選んでね", false);
   $("quizPatterns").style.display = "flex";
   $("quizFeedback").textContent = "";
   $("quizFeedback").className = "";
@@ -2875,7 +3157,7 @@ function showQuizQuestion(){
   quiz.wrongId = null;
   $("quizProgress").textContent =
     (quiz.index + 1) + " / " + quiz.questions.length + "問　" + quiz.score + "点";
-  $("quizQuestion").textContent = q.text;
+  showQuestionText(q.text, true);
   const notes = [];
   if (quiz.index === 0 && quiz.questions.length < 10)
     notes.push("全" + quiz.questions.length + "問だよ");
@@ -2898,11 +3180,11 @@ function answerQuiz(personId){
   if (q.answerIds.includes(personId)){
     quiz.score++;
     quiz.wrongId = null;
-    fb.textContent = "正解！ " + names + " だね";
+    fb.textContent = "○ 正解！ " + names + " だね";
     fb.className = "ok";
   } else {
     quiz.wrongId = personId;
-    fb.textContent = "ざんねん、正解は " + names + " だよ";
+    fb.textContent = "× ざんねん、正解は " + names + " だよ";
     fb.className = "ng";
   }
   $("quizProgress").textContent =
@@ -2920,7 +3202,7 @@ function nextQuiz(){
     quiz = { pattern, persons: quiz.persons, centerId: quiz.centerId,
              questions: [], index: 0, score, answered: true, wrongId: null };
     $("quizProgress").textContent = "結果";
-    $("quizQuestion").textContent = total + "問中 " + score + "問正解！";
+    showQuestionText(total + "問中 " + score + "問正解！", true);
     $("quizFeedback").textContent =
       score === total ? "全問正解、すごい！" : "もう一度挑戦してみよう";
     $("quizFeedback").className = "ok";
@@ -2936,11 +3218,83 @@ function nextQuiz(){
   render();
 }
 
+/* ---------- データ管理（書き出し・読み込み・全削除） ---------- */
+async function downloadOrShare(file, fallbackName){
+  if (navigator.canShare && navigator.canShare({ files: [file] })){
+    try { await navigator.share({ files: [file] }); return true; }
+    catch (e) { if (e && e.name === "AbortError") return false; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = fallbackName || file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return true;
+}
+async function exportJson(){
+  const text = JSON.stringify(exportData(), null, 2);
+  const file = new File([text], "家系図データ.json", { type: "application/json" });
+  if (await downloadOrShare(file)) toast("JSONを書き出しました");
+}
+async function importJsonFile(file){
+  let parsed;
+  try {
+    if (file.size > 5 * 1024 * 1024) throw new Error("ファイルが大きすぎます");
+    parsed = JSON.parse(await file.text());
+  } catch (e) {
+    toast(e && e.message && e.message !== "Unexpected token" ? e.message : "JSONを読み取れませんでした");
+    return;
+  }
+  let next;
+  try { next = validateImportedData(parsed); }
+  catch (e) { toast(e.message || "データが正しくありません"); return; }
+  const ok = confirm("読み込むと、今の家系図（" + state.persons.length +
+    "人）は読み込んだ家系図（" + next.persons.length + "人）に置き換わります。よろしいですか？");
+  if (!ok) return;
+  state = next;
+  selectedId = null;
+  prevLayoutRanks = {};
+  if (save()) toast("読み込みました");
+  $("dataOverlay").classList.remove("open");
+  render(); fitView();
+}
+function deleteAllData(){
+  if (!state.persons.length){ toast("登録データはありません"); return; }
+  if (!confirm("家系図データ（" + state.persons.length + "人）をすべて削除しますか？\nこの操作は取り消せません。先にJSONで書き出すことをおすすめします。")) return;
+  if (!confirm("本当に削除しますか？")) return;
+  state = { persons: [], centerId: null, showFrames: true, hiddenFrames: [],
+            effectOn: state.effectOn };
+  selectedId = null;
+  prevLayoutRanks = {};
+  save();
+  $("dataOverlay").classList.remove("open");
+  render(); fitView();
+  toast("すべて削除しました");
+}
+
 /* ---------- 初期化 ---------- */
 function init(){
   load();
   initInteractions();
+  $("appVersion").textContent = APP_VERSION;
+  $("effectToggle").checked = state.effectOn !== false;
   setMode("title");
+  if (brokenRaw){
+    // 破損データは退避済み。空で始めるか、退避データを保存するか選べる
+    setTimeout(() => toast("保存データを読み込めなかったため退避しました", {
+      label: "退避データを保存",
+      fn: () => downloadOrShare(
+        new File([brokenRaw], "家系図データ-退避.json", { type: "application/json" }))
+    }), 300);
+  }
+  // 複数タブで開いている場合の上書き警告
+  window.addEventListener("storage", e => {
+    if (e.key !== STORAGE_KEY || e.newValue == null) return;
+    if (e.newValue === JSON.stringify(state)) return;
+    toast("別のタブでデータが変更されました", {
+      label: "再読み込み", fn: () => location.reload()
+    });
+  });
   $("btnModeTree").addEventListener("click", () => setMode("tree"));
   $("btnModeQuiz").addEventListener("click", () => {
     setMode("quiz");
@@ -2970,7 +3324,9 @@ function init(){
     state.persons = [p]; state.centerId = p.id; selectedId = p.id;
     save(); render(); fitView();
   });
-  $("centerName").addEventListener("keydown", e => { if (e.key === "Enter") $("btnCenter").click(); });
+  $("centerName").addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) $("btnCenter").click();
+  });
   $("frameToggle").addEventListener("change", e => {
     state.showFrames = e.target.checked; save(); render();
   });
@@ -3022,6 +3378,30 @@ function init(){
     state.centerId = formCtx.personId;
     save(); closeForm(); render(); fitView();
   });
+  $("btnInfo").addEventListener("click", () => $("infoOverlay").classList.add("open"));
+  $("btnInfoClose").addEventListener("click", () => $("infoOverlay").classList.remove("open"));
+  $("infoOverlay").addEventListener("click", e => { if (e.target === $("infoOverlay")) $("infoOverlay").classList.remove("open"); });
+  const openData = () => $("dataOverlay").classList.add("open");
+  $("btnData").addEventListener("click", openData);
+  $("btnDataTitle").addEventListener("click", openData);
+  $("btnDataClose").addEventListener("click", () => $("dataOverlay").classList.remove("open"));
+  $("dataOverlay").addEventListener("click", e => { if (e.target === $("dataOverlay")) $("dataOverlay").classList.remove("open"); });
+  $("btnExportJson").addEventListener("click", exportJson);
+  $("btnImportJson").addEventListener("click", () => $("importFile").click());
+  $("importFile").addEventListener("change", e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (file) importJsonFile(file);
+  });
+  $("btnDeleteAll").addEventListener("click", deleteAllData);
+  $("btnPngClose").addEventListener("click", () => $("pngOverlay").classList.remove("open"));
+  $("pngOverlay").addEventListener("click", e => { if (e.target === $("pngOverlay")) $("pngOverlay").classList.remove("open"); });
+  $("effectToggle").addEventListener("change", e => {
+    state.effectOn = e.target.checked;
+    save();
+    if (!state.effectOn) finishDon();
+  });
+  $("quizQuestion").addEventListener("click", () => { if (donAnimating) finishDon(); });
   window.addEventListener("resize", applyView);
 }
 if (typeof document !== "undefined" && document.getElementById("stage")) init();
@@ -3033,7 +3413,8 @@ if (typeof module !== "undefined" && module.exports){
                      sampleFamily, tokugawaFamily, quizPoolFromTree, quizPoolFromRelation,
                      generateQuizQuestions, quizExpandSteps, quizStep,
                      birthOrderLabels, quizAnswerNames, QUIZ_TERM_GROUPS,
-                     quizFocusView };
+                     quizFocusView, exportData, validateImportedData, chunkQuestion,
+                     APP_VERSION, EXPORT_FORMAT_VERSION };
 }
 </script>
 </body>
