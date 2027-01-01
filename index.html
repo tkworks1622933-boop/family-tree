@@ -3369,8 +3369,6 @@ function showQuizQuestion(){
   const notes = [];
   if (quiz.index === 0 && quiz.questions.length < 10)
     notes.push("全" + quiz.questions.length + "問です。");
-  if (q.answerIds.length > 1)
-    notes.push("正解は複数います。いずれか1人を選んでください。");
   $("quizFeedback").textContent =
     notes.join("") + "該当する人物をタップしてください。";
   $("quizFeedback").className = "";
