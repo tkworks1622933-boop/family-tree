@@ -464,8 +464,8 @@
     <div class="quizModeBtns">
       <button id="btnQuizFromTree" type="button" class="primary">家系図から出題
         <span class="desc" id="quizFromTreeDesc">登録した家系図から出題するよ</span></button>
-      <button id="btnQuizFromRelation" type="button" class="primary">続柄だけで出題
-        <span class="desc">サンプルの家系図で、続柄をたどる問題</span></button>
+      <button id="btnQuizFromSample" type="button" class="primary">サンプルで出題
+        <span class="desc">サンプルの家系図から、名前と続柄で出題</span></button>
       <button id="btnQuizTokugawa" type="button" class="primary" style="background:var(--gold);border-color:var(--gold)">徳川家クイズ
         <span class="desc">家康の子孫72人の家系図で出題</span></button>
     </div>
@@ -1990,9 +1990,9 @@ function applyView(){
     "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
 }
 function activeData(){
-  // クイズの「続柄だけで出題」「徳川家クイズ」はサンプル家系図、それ以外は登録済み家系図
+  // クイズの「サンプルで出題」「徳川家クイズ」はサンプル家系図、それ以外は登録済み家系図
   if (appMode === "quiz" && quiz &&
-      (quiz.pattern === "relation" || quiz.pattern === "tokugawa"))
+      (quiz.pattern === "sample" || quiz.pattern === "tokugawa"))
     return { persons: quiz.persons, centerId: quiz.centerId };
   return { persons: state.persons, centerId: state.centerId };
 }
@@ -2014,20 +2014,20 @@ function render(){
     html += '<path d="' + l.d + '" fill="none" stroke="#8a7f6d" stroke-width="1.6"/>';
     l.dots.forEach(([x, y]) => { html += '<circle cx="' + x + '" cy="' + y + '" r="2.6" fill="#8a7f6d"/>'; });
   });
-  // 「続柄だけで出題」では続柄チップの代わりに出生順チップ（長男・次女など）を出す
-  const isRelationQuiz = appMode === "quiz" && quiz && quiz.pattern === "relation";
+  // 「サンプルで出題」では続柄チップの代わりに出生順チップ（長男・次女など）を出す
+  const isSampleQuiz = appMode === "quiz" && quiz && quiz.pattern === "sample";
   const isTokugawaQuiz = appMode === "quiz" && quiz && quiz.pattern === "tokugawa";
-  const birthLabels = (isRelationQuiz || isTokugawaQuiz)
+  const birthLabels = (isSampleQuiz || isTokugawaQuiz)
     ? birthOrderLabels(data.persons) : null;
   nodes.forEach(n => {
     const st = SIDE_STYLE[n.side] || SIDE_STYLE.neutral;
     if (n.kind === "person"){
       const sel = appMode !== "quiz" && n.personId === selectedId;
       // クイズ中は続柄チップを隠す（中心人物の「本人」だけ表示）。
-      // 続柄だけモードでは代わりに出生順チップを表示する
+      // サンプルモードでは代わりに出生順チップを表示する
       let chipOverride = null, hideChip = false;
       if (appMode === "quiz"){
-        if (isRelationQuiz || isTokugawaQuiz){
+        if (isSampleQuiz || isTokugawaQuiz){
           // 徳川家では史実の出生順・将軍代数などをメモに持たせてチップに出す
           // （収録範囲だけで計算すると出生順がずれるため、メモを優先する）
           const person = map.get(n.personId);
@@ -2681,7 +2681,7 @@ function initInteractions(){
 }
 
 /* ---------- クイズ ---------- */
-// 「続柄だけで出題」用のサンプル家系図（仮名の家族）
+// 「サンプルで出題」用のサンプル家系図（仮名の家族）
 function sampleFamily(){
   const P = (id, name, gender, birth, fatherId, motherId, spouseIds) =>
     newPerson({ id, name, gender, birth, fatherId: fatherId || null,
@@ -3003,135 +3003,45 @@ function quizPoolFromTree(persons, centerId){
   });
   return pool;
 }
-// 続柄ラベルに対する歩の候補: 具体語（息子・兄・伯父など）に加え、
-// それを含む汎用語（子供・きょうだい・おじ・おばなど）も候補にする。
-// これにより「次男の子供は？」「親の子供は？」のような汎用語の連鎖も出題できる。
-function quizStepOptions(label){
-  const options = [quizStep(label)];
-  Object.entries(QUIZ_TERM_GROUPS).forEach(([term, group]) => {
-    if (!group.includes(label)) return;
-    if (term.startsWith("年上") || term.startsWith("年下") ||
-        term === "兄・姉" || term === "弟・妹") return;
-    if (!options.some(o => o.text === term))
-      options.push({ text: term, labels: [...group] });
-  });
-  return options;
-}
-function quizNeighbors(personId, persons, ctx){
-  if (ctx._quizNeighbors && ctx._quizNeighbors.has(personId))
-    return ctx._quizNeighbors.get(personId);
-  const r = [];
-  persons.forEach(p => {
-    if (p.id === personId) return;
-    const info = relationInfo(p.id, personId, persons, 0, ctx);
-    if (QUIZ_SKIP_LABELS.has(info.label) || info.kind === "other") return;
-    if (info.label.includes("の") || info.label.startsWith("義") ||
-        info.label.startsWith("継")) return;
-    quizStepOptions(info.label).forEach(step => r.push({ id: p.id, step }));
-  });
-  if (!ctx._quizNeighbors) ctx._quizNeighbors = new Map();
-  ctx._quizNeighbors.set(personId, r);
-  return r;
-}
-// 歩の列をたどって到達する人全員。問題生成と正解判定で同じ遷移を使う。
-// 出生順の歩は「図の中でその出生順チップを持つ人全員」が起点になる。
-function quizExpandOne(currentIds, step, persons, ctx){
-  const next = new Set();
-  if (step.birthLabel){
-    if (!ctx._birthLabels) ctx._birthLabels = birthOrderLabels(persons);
-    persons.forEach(p => {
-      if (ctx._birthLabels.get(p.id) === step.birthLabel) next.add(p.id);
-    });
-  } else {
-    // 続柄ラベルの索引（起点 → ラベル → 人）を一度だけ作って遷移を高速化する
-    if (!ctx._quizLabelIndex){
-      ctx._quizLabelIndex = new Map();
-      persons.forEach(base => {
-        const byLabel = new Map();
-        persons.forEach(p => {
-          if (p.id === base.id) return;
-          const label = relationLabel(p.id, base.id, persons, ctx);
-          if (!byLabel.has(label)) byLabel.set(label, []);
-          byLabel.get(label).push(p.id);
-        });
-        ctx._quizLabelIndex.set(base.id, byLabel);
-      });
-    }
-    currentIds.forEach(id => {
-      const byLabel = ctx._quizLabelIndex.get(id);
-      if (!byLabel) return;
-      step.labels.forEach(label => {
-        (byLabel.get(label) || []).forEach(pid => next.add(pid));
-      });
-    });
-  }
-  return [...next];
-}
-function quizExpandSteps(startId, steps, persons, ctx){
-  ctx = ctx || makeCtx(persons);
-  let current = [startId];
-  steps.forEach(step => { current = quizExpandOne(current, step, persons, ctx); });
-  return current;
-}
-// 続柄だけで出題: 中心人物から続柄をたどる連鎖問題（例「姉の子供の祖父は？」）と、
-// 出生順チップを起点にする問題（例「次男の子供は？」）を、歩の列を列挙して作る。
-// 正解は生成時と同じ遷移（quizExpandSteps）で算出するので、問題文と正解がずれない。
-// 本人が答えに含まれる問題（「次男の子供は？」等）では本人も正解に含める。
-// 往復経路（親の子供、祖父母の孫など）や本人に戻る連鎖もそのまま出題する。
-// 答えが複数いる場合はどれをタップしても正解（答え3人までの問題だけ採用）。
-function quizPoolFromRelation(persons, centerId, rng){
-  const ctx = makeCtx(persons);
-  const pool = [], seen = new Set();
+// サンプルで出題: 仮名サンプル家系図に「家系図から出題」と同じ方式を適用し、
+// 「ひなたさんの姉は？」のように名前＋続柄で問う。出生順チップを手がかりに
+// する問題（例「たけしさんの次男は？」）も名前形式で少数混ぜる。
+// きょうだいがいる子だけを出生順問題の対象にし、ひとりっ子の長男・長女は
+// 自明なので出題しない。
+function quizPoolFromSample(persons, centerId){
+  const pool = quizPoolFromTree(persons, centerId);
+  const seenText = new Set(pool.map(q => q.text));
   const birthLabels = birthOrderLabels(persons);
-  const birthLabelValues = [...new Set(birthLabels.values())];
-  // 状態: {steps, currentIds}。中心起点と出生順起点の両方から最大3歩まで列挙する
-  const starts = [{ steps: [], currentIds: [centerId], birthOrder: false }];
-  birthLabelValues.forEach(label => {
-    const holders = persons.filter(p => birthLabels.get(p.id) === label).map(p => p.id);
-    // 同じ出生順の人が複数いる場合は「だれでもOK」と明示して曖昧さをなくす
-    const text = holders.length > 1 ? label + "（だれでもOK）" : label;
-    starts.push({ steps: [{ text, birthLabel: label }],
-                  currentIds: holders, birthOrder: true });
+  const nameCount = new Map();
+  persons.forEach(p => {
+    const nm = p.name && p.name.trim();
+    if (nm) nameCount.set(nm, (nameCount.get(nm) || 0) + 1);
   });
-  const queue = [...starts];
-  const seenState = new Set(starts.map(st => st.steps.map(x => x.text).join("の")));
-  while (queue.length){
-    const state = queue.shift();
-    if (state.steps.length >= 1){
-      const answerIds = state.currentIds;
-      const text = state.steps.map(s2 => s2.text).join("の") + "は？";
-      if (answerIds.length && answerIds.length <= 3 && !seen.has(text)){
-        seen.add(text);
-        pool.push({ text, answerIds, level: state.steps.length,
-                    birthOrder: state.birthOrder, steps: state.steps });
-      }
-    }
-    if (state.steps.length >= 3) continue;
-    // 次の1歩の候補（表示語で重複排除）
-    const stepByText = new Map();
-    state.currentIds.forEach(id => {
-      quizNeighbors(id, persons, ctx).forEach(n => {
-        if (!stepByText.has(n.step.text)) stepByText.set(n.step.text, n.step);
-      });
+  const hasSibling = child => persons.some(p => p.id !== child.id &&
+    ((child.fatherId && p.fatherId === child.fatherId) ||
+     (child.motherId && p.motherId === child.motherId)));
+  persons.forEach(base => {
+    const baseName = base.name && base.name.trim();
+    if (!baseName || nameCount.get(baseName) > 1) return;
+    persons.forEach(child => {
+      if (child.fatherId !== base.id && child.motherId !== base.id) return;
+      const label = birthLabels.get(child.id);
+      if (!label || !hasSibling(child)) return;
+      const text = baseName + "さんの" + label + "は？";
+      if (seenText.has(text)) return;
+      seenText.add(text);
+      pool.push({ text, answerIds: [child.id], level: 2,
+                  baseId: base.id, term: label, birthOrder: true });
     });
-    stepByText.forEach(step => {
-      const steps = [...state.steps, step];
-      const key = steps.map(x => x.text).join("の");
-      if (seenState.has(key)) return;
-      seenState.add(key);
-      const currentIds = quizExpandOne(state.currentIds, step, persons, ctx);
-      if (!currentIds.length) return;
-      queue.push({ steps, currentIds, birthOrder: state.birthOrder });
-    });
-  }
+  });
   return pool;
 }
-// 難易度段階化: 1歩→2歩→3歩と徐々に難しくなるよう配分して選び、易しい順に並べる。
+// 難易度段階化: レベル1→2→3と徐々に難しくなるよう配分して選び、易しい順に並べる。
 // 同じ起点・同じ続柄の問題が偏らないよう、選択時に上限を設ける。
 function generateQuizQuestions(persons, centerId, pattern, count, rng){
   const n = count || 10;
-  let pool = pattern === "relation"
-    ? quizPoolFromRelation(persons, centerId, rng)
+  let pool = pattern === "sample"
+    ? quizPoolFromSample(persons, centerId)
     : quizPoolFromTree(persons, centerId);
   if (pattern === "tokugawa"){
     // 徳川家は人数が多いので、答えが多すぎる問題（家康の孫12人など）と
@@ -3148,8 +3058,10 @@ function generateQuizQuestions(persons, centerId, pattern, count, rng){
   const picked = [], pickedText = new Set();
   const baseCount = new Map(), termCount = new Map();
   let birthPicked = 0;
+  const birthLimit = pattern === "sample" ? Math.min(2, n) : Infinity;
   const tryPick = (q, relax) => {
     if (picked.length >= n || pickedText.has(q.text)) return false;
+    if (q.birthOrder && birthPicked >= birthLimit) return false;
     if (!relax){
       if (q.baseId && (baseCount.get(q.baseId) || 0) >= 2) return false;
       const termKey = q.term || q.text;
@@ -3162,13 +3074,12 @@ function generateQuizQuestions(persons, centerId, pattern, count, rng){
     if (q.birthOrder) birthPicked++;
     return true;
   };
-  // 続柄だけモードでは出生順の問題を最低3問混ぜる（難易度配分の範囲で優先）
-  if (pattern === "relation"){
-    // 出生順だけの1歩問題より、続柄をたどる2歩・3歩の問題を優先する
-    const birthPool = shuffle(pool.filter(q => q.birthOrder), rng)
-      .sort((a, b) => [2, 3, 1].indexOf(a.level) - [2, 3, 1].indexOf(b.level));
+  // サンプルモードでは、名前＋出生順の問題を2問だけ混ぜる
+  // （主体は名前＋続柄の問題。難易度配分の範囲で優先する）
+  if (pattern === "sample"){
+    const birthPool = shuffle(pool.filter(q => q.birthOrder), rng);
     for (const q of birthPool){
-      if (birthPicked >= Math.min(3, n)) break;
+      if (birthPicked >= Math.min(2, n)) break;
       if (picked.filter(x => x.level === q.level).length >= quota[q.level - 1]) continue;
       tryPick(q, false);
     }
@@ -3206,7 +3117,7 @@ let quizInputLockUntil = 0; // 問題文表示完了直後の誤回答防止
 function chunkQuestion(text){
   // 「〇〇さん」「の」「いとこは？」のように助詞「の」で区切って積み上げる。
   // 名前に「の」が含まれても欠けないよう、名前部分（「〇〇さん」まで）は
-  // 分割せず、その直後の「の」でのみ区切る。名前がない続柄問題でも、
+  // 分割せず、その直後の「の」でのみ区切る。続柄語の中の「の」でも、
   // 先頭や連続する「の」は語の一部として扱い、区切りにはしない。
   const t = String(text || "");
   if (!t.endsWith("は？")) return [t];
@@ -3337,7 +3248,7 @@ function showQuestionText(text, animate, opts){
 
 /* ---------- クイズ開始カウントダウン ---------- */
 let cdTimers = [], cdActive = false, cdStartedAt = 0, cdDone = null;
-const QUIZ_MODE_NAMES = { tree: "家系図から出題", relation: "続柄だけで出題",
+const QUIZ_MODE_NAMES = { tree: "家系図から出題", sample: "サンプルで出題",
                           tokugawa: "徳川家クイズ" };
 function finishCountdown(){
   if (!cdActive) return;
@@ -3417,7 +3328,7 @@ function showQuizPatternSelect(message){
 }
 function startQuiz(pattern, opts){
   let persons, centerId;
-  if (pattern === "relation"){
+  if (pattern === "sample"){
     const sample = sampleFamily();
     persons = sample.persons; centerId = sample.centerId;
   } else if (pattern === "tokugawa"){
@@ -3641,7 +3552,7 @@ function init(){
     startQuiz(pattern, { countdown: "full" });
   };
   $("btnQuizFromTree").addEventListener("click", () => pickQuizMode("tree"));
-  $("btnQuizFromRelation").addEventListener("click", () => pickQuizMode("relation"));
+  $("btnQuizFromSample").addEventListener("click", () => pickQuizMode("sample"));
   $("btnQuizTokugawa").addEventListener("click", () => pickQuizMode("tokugawa"));
   $("btnQuizNext").addEventListener("click", nextQuiz);
   $("btnQuizRetry").addEventListener("click", () => {
@@ -3760,8 +3671,8 @@ if (typeof module !== "undefined" && module.exports){
                      buildDisplay, layout, familyLines, spouseLines, newPerson,
                      elderOf, uncleRefId, parentSlots, normalizeState, makeCtx,
                      displayText, cardModel, expandParentChildIds, deleteConfirmText, computeOrderKeys,
-                     sampleFamily, tokugawaFamily, quizPoolFromTree, quizPoolFromRelation,
-                     generateQuizQuestions, quizExpandSteps, quizStep,
+                     sampleFamily, tokugawaFamily, quizPoolFromTree, quizPoolFromSample,
+                     generateQuizQuestions, quizStep,
                      birthOrderLabels, quizAnswerNames, QUIZ_TERM_GROUPS,
                      quizFocusView, exportData, validateImportedData, chunkQuestion, chunkRoles, deletePerson,
                      APP_VERSION, EXPORT_FORMAT_VERSION };
