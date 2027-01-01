@@ -521,6 +521,23 @@ function childrenOf(id, persons, ctx){
   return persons.filter(p => p.fatherId === id || p.motherId === id);
 }
 function spousesOf(p, map){ return (p.spouseIds || []).filter(id => map.has(id)).map(id => map.get(id)); }
+// パートナー = 配偶者＋共同親（同じ子のもう一方の親）。
+// 愛人・離婚相手など spouseIds に入っていない相手でも、子がいる以上は
+// 家族ブロックとして隣に並べないと線が散らばるため、配置では同等に扱う。
+// 並びは配偶者を先に、共同親は子の登場順。
+function partnersOf(p, persons, ctx){
+  const map = ctx ? ctx.map : personMap(persons);
+  const seen = new Set([p.id]), r = [];
+  spousesOf(p, map).forEach(sp => { if (!seen.has(sp.id)){ seen.add(sp.id); r.push(sp); } });
+  childrenOf(p.id, persons, ctx).forEach(ch => {
+    [ch.fatherId, ch.motherId].forEach(pid => {
+      if (pid && pid !== p.id && map.has(pid) && !seen.has(pid)){
+        seen.add(pid); r.push(map.get(pid));
+      }
+    });
+  });
+  return r;
+}
 function siblingsOf(p, persons, ctx){
   if (ctx){
     const seen = new Set(), r = [];
@@ -713,8 +730,8 @@ function classifySides(persons, centerId, ctx){
   side.set(centerId, "center");
   descendantDist(centerId, persons, ctx).forEach((d, id) => side.set(id, "descendant"));
   siblingsOf(c, persons, ctx).forEach(s => { if (!side.has(s.id)) side.set(s.id, "neutral"); });
-  // 配偶者側: 配偶者とその血縁
-  spousesOf(c, map).forEach(sp => {
+  // 配偶者側: 配偶者・パートナー（共同親）とその血縁
+  partnersOf(c, persons, ctx).forEach(sp => {
     if (!side.has(sp.id)) side.set(sp.id, "spouse");
     ancestorDist(sp.id, persons, ctx).forEach((d, id) => { if (!side.has(id)) side.set(id, "spouse"); });
     // 配偶者のきょうだい・おじおば等（祖先の子孫）
@@ -771,7 +788,7 @@ function generations(persons, centerId, ctx){
     const visit = (nid, ng) => { if (map.has(nid) && !gen.has(nid)){ gen.set(nid, ng); queue.push(nid); } };
     if (p.fatherId) visit(p.fatherId, g - 1);
     if (p.motherId) visit(p.motherId, g - 1);
-    (p.spouseIds || []).forEach(sid => visit(sid, g));
+    partnersOf(p, persons, ctx).forEach(sp => visit(sp.id, g));
     childrenOf(id, persons, ctx).forEach(ch => visit(ch.id, g + 1));
   }
   persons.forEach(p => { if (!gen.has(p.id)) gen.set(p.id, 0); });
@@ -838,10 +855,10 @@ function buildDisplay(persons, centerId, showFrames, ctx, hiddenFrames){
                  existingParentId: existingParent && map.has(existingParent) ? existingParent : null }
       });
     });
-    // 子追加枠: 夫婦ごと（再婚時は相手ごとに別枠）／単独の人ごと
+    // 子追加枠: パートナーごと（再婚・複数パートナー時は相手ごとに別枠）／単独の人ごと
     const seenCouple = new Set();
     persons.forEach(p => {
-      const sps = spousesOf(p, map);
+      const sps = partnersOf(p, persons, ctx);
       if (sps.length){
         sps.forEach(sp => {
           const key = [p.id, sp.id].sort().join("|");
@@ -855,7 +872,7 @@ function buildDisplay(persons, centerId, showFrames, ctx, hiddenFrames){
     });
     // 配偶者枠: 中心人物のみ（他は下部バーから）
     const c = map.get(centerId);
-    if (c && spousesOf(c, map).length === 0){
+    if (c && partnersOf(c, persons, ctx).length === 0){
       frames.push({
         id: "f:spouse:" + centerId, kind: "spouseFrame",
         gen: gen.get(centerId) || 0, side: "spouse", label: "＋配偶者",
@@ -929,9 +946,11 @@ function computeOrderKeys(persons, centerId, ctx){
   assignAncestors(centerId, 0, 1);
   // 中心人物の配偶者は右隣、その家系も夫側左・妻側右で右ブロックに置く
   const center = map.get(centerId);
-  spousesOf(center, map).forEach(sp => {
-    if (!key.has(sp.id)) key.set(sp.id, 0.6);
-    assignAncestors(sp.id, 0.6, 0.9);
+  partnersOf(center, persons, ctx).forEach((sp, i) => {
+    // 複数パートナーは中心の左右に振り分ける（ユニット内の並びと対応）
+    const k = i === 0 ? 0.6 : i % 2 === 1 ? -0.6 - (i - 1) * 0.06 : 0.6 + i * 0.06;
+    if (!key.has(sp.id)) key.set(sp.id, k);
+    assignAncestors(sp.id, k, 0.9);
   });
   const siblingIndex = (p, sibs) => {
     const group = [p, ...sibs].sort((a, b) => persons.indexOf(a) - persons.indexOf(b));
@@ -970,8 +989,8 @@ function computeOrderKeys(persons, centerId, ctx){
         }
         progress = true; continue;
       }
-      // 2) 配偶者: 相手のすぐ隣（夫が左・妻が右）
-      const sp = spousesOf(p, map).find(q => key.has(q.id));
+      // 2) パートナー: 相手のすぐ隣（夫が左・妻が右）
+      const sp = partnersOf(p, persons, ctx).find(q => key.has(q.id));
       if (sp){
         key.set(p.id, key.get(sp.id) + (p.gender === "m" ? -0.012 : 0.012));
         progress = true; continue;
@@ -1052,11 +1071,14 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     units.push(u); return u;
   };
   const paired = new Set();
-  // 夫婦ユニット（父を左に。再婚時は配偶者の多い人を中央に全配偶者を並べる）
-  [...persons].sort((a, b) => (b.spouseIds || []).length - (a.spouseIds || []).length)
+  // パートナーユニット（父を左に。複数パートナー時は中心人物を真ん中に
+  // 全パートナーを両側へ並べ、各パートナーとの子がその側の下にまとまる。
+  // 配偶者でなく共同親だけの相手も含める）
+  const partnerCount = new Map(persons.map(p => [p.id, partnersOf(p, persons, ctx).length]));
+  [...persons].sort((a, b) => partnerCount.get(b.id) - partnerCount.get(a.id))
   .forEach(p => {
     if (paired.has(p.id)) return;
-    const sps = spousesOf(p, map).filter(s => !paired.has(s.id));
+    const sps = partnersOf(p, persons, ctx).filter(s => !paired.has(s.id));
     if (sps.length){
       const row = sps.length === 1
         ? [p, sps[0]].sort((a, b) => {
@@ -1232,9 +1254,33 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     });
   });
   const groupList = [...groups.values()].filter(g => g.parentNodes.length && g.childNodes.length);
+  // 中心人物とつながっている人物（親・子・パートナー経由）。
+  // 未接続の別家系は既定世代に置かれるため、位置調整の引き合いに
+  // 含めると枠との間で際限なく流れていくことがある
+  const connectedIds = new Set();
+  if (map.has(centerId)){
+    const queue = [centerId]; connectedIds.add(centerId);
+    while (queue.length){
+      const id = queue.shift(), person = map.get(id);
+      const next = [...parentsOf(person, map).map(q => q.id),
+                    ...childrenOf(id, persons, ctx).map(q => q.id),
+                    ...partnersOf(person, persons, ctx).map(q => q.id)];
+      next.forEach(nid => {
+        if (map.has(nid) && !connectedIds.has(nid)){ connectedIds.add(nid); queue.push(nid); }
+      });
+    }
+  }
   groupList.forEach(g => {
     g.childUnits = [...new Set(g.childNodes.map(n => n.unit))];
     g.parentUnits = [...new Set(g.parentNodes.map(n => n.unit))];
+  });
+  units.forEach(u => {
+    u.connected = !connectedIds.size || u.nodes.some(n =>
+      (n.kind === "person" && connectedIds.has(n.personId)) ||
+      (n.frame && ((n.frame.childIds || []).some(id => connectedIds.has(id)) ||
+                   (n.frame.parentIds || []).some(id => connectedIds.has(id)) ||
+                   connectedIds.has(n.frame.existingParentId) ||
+                   connectedIds.has(n.frame.personId))));
   });
   // きょうだいグループ（連続配置の対象）: 同じ親を持つ子同士を
   // union-findでつなぐ（片親が同じ半きょうだいの連鎖も1グループ）。
@@ -1336,7 +1382,7 @@ function layout(persons, centerId, showFrames, hiddenFrames){
   const computePositions = (rows, flips, iterations) => {
     rows.forEach(list => {
       let x = 0;
-      list.forEach(u => { u.center = x + u.width / 2; u.desired = u.center; x += u.width + GAP_X; });
+      list.forEach(u => { u.center = x + u.width / 2; u.desired = u.center; u.home = u.center; x += u.width + GAP_X; });
     });
     for (let iter = 0; iter < iterations; iter++){
       let maxShift = 0;
@@ -1347,6 +1393,12 @@ function layout(persons, centerId, showFrames, hiddenFrames){
         c.sum += shift * weight; c.weight += weight;
       };
       groupList.forEach(grp => {
+        // 親と子が同じ世代行にあるグループ（中心と未接続の別家系が
+        // 既定世代0に置かれた場合等）は、横位置の引き合いで行全体が
+        // 際限なく流れていくため、位置調整の対象から外す
+        if (Math.min(...grp.childNodes.map(n => n.gen)) <= Math.max(...grp.parentNodes.map(n => n.gen))) return;
+        if (connectedIds.size && !grp.parentNodes.concat(grp.childNodes)
+              .some(n => n.kind === "person" && connectedIds.has(n.personId))) return;
         const anchor = grp.parentNodes.reduce((sum, n) => sum + evalCx(n, flips), 0) / grp.parentNodes.length;
         const xs = grp.childNodes.map(n => evalCx(n, flips));
         const blockCenter = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -1360,8 +1412,17 @@ function layout(persons, centerId, showFrames, hiddenFrames){
       rows.forEach(list => {
         list.forEach(u => {
           const c = contrib.get(u);
-          // 現在位置への弱い錨で振動を抑える
-          u.desired = c ? u.center + c.sum / (c.weight + 0.05) : u.center;
+          // 現在位置への弱い錨で振動を抑える。間隔制約で揃えきれない
+          // グループがあると希望位置が際限なく流れていくため、
+          // 1回あたりの移動量に上限を付けて発散を防ぐ
+          const move = c ? c.sum / (c.weight + 0.05) : 0;
+          // 初期位置（home）への弱いバネを付ける。間隔・順序制約で
+          // 揃えきれないグループのずれが毎回積み重なって行全体が
+          // 際限なく流れていくのを防ぐ。未接続ユニットは初期位置に固定
+          // （間隔制約で押し出される分だけ動く）
+          u.desired = u.connected === false ? u.home
+            : u.center + Math.max(-(CARD_W + GAP_X), Math.min(CARD_W + GAP_X, move))
+              + (u.home - u.center) * 0.08;
         });
         placeRow(list);
       });
@@ -1375,7 +1436,7 @@ function layout(persons, centerId, showFrames, hiddenFrames){
     ancestorDist(centerId, persons, ctx).forEach((d, id) => directWeight.set(id, wByDist(d)));
     descendantDist(centerId, persons, ctx).forEach((d, id) =>
       directWeight.set(id, Math.max(directWeight.get(id) || 0, wByDist(d))));
-    spousesOf(map.get(centerId), map).forEach(sp => {
+    partnersOf(map.get(centerId), persons, ctx).forEach(sp => {
       if (!directWeight.has(sp.id)) directWeight.set(sp.id, 40);
     });
   }
@@ -1387,12 +1448,26 @@ function layout(persons, centerId, showFrames, hiddenFrames){
   const couplePairs = [];
   units.forEach(u => {
     const ps = u.nodes.filter(n => n.kind === "person");
-    if (ps.length >= 2){
+    // 複数パートナーのユニットは夫左・妻右の対象外（両側に並ぶため）
+    if (ps.length === 2){
       const male = ps.find(n => (map.get(n.personId) || {}).gender === "m");
       const female = ps.find(n => (map.get(n.personId) || {}).gender === "f");
       if (male && female) couplePairs.push([male, female]);
     }
   });
+  // パートナー同士が別ユニットに分かれた場合（相手が別の家族ブロックに
+  // 入った等）も隣接を強く促す。同じユニット内なら構造的に隣接済み。
+  const partnerPairs = [];
+  {
+    const seenPair = new Set();
+    persons.forEach(p => partnersOf(p, persons, ctx).forEach(sp => {
+      const key = [p.id, sp.id].sort().join("|");
+      if (seenPair.has(key)) return;
+      seenPair.add(key);
+      const a = personNode(p.id), b = personNode(sp.id);
+      if (a && b && a.unit !== b.unit) partnerPairs.push([a, b]);
+    }));
+  }
   const patNodes = nodes.filter(n => n.kind === "person" && n.side === "paternal");
   const matNodes = nodes.filter(n => n.kind === "person" && n.side === "maternal");
   // 直系祖先（両親・祖父母・曽祖父母等）。その夫婦ユニットは夫左・妻右で
@@ -1464,6 +1539,11 @@ function layout(persons, centerId, showFrames, hiddenFrames){
       const matAvg = matDirectNodes.reduce((s, n) => s + cxOf(n), 0) / matDirectNodes.length;
       if (patAvg > matAvg) cost += 120 * (patAvg - matAvg) / CARD_W;
     }
+    // (4b) 別ユニットに分かれたパートナー同士の隣接
+    partnerPairs.forEach(([a, b]) => {
+      const d = Math.abs(cxOf(a) - cxOf(b)) / CARD_W;
+      if (d > 1.15) cost += 60 * (d - 1.15);
+    });
     // (5) 安定性: 前回配置の順位からのずれ
     if (prevRanks.size){
       rows.forEach(list => list.forEach((u, i) => {
@@ -1560,8 +1640,10 @@ function layout(persons, centerId, showFrames, hiddenFrames){
   const initialCost = layoutCost(rows, flips);
   let bestCost = initialCost, bestRows = null, bestFlips = null;
   const movableRows = gensSorted.filter(g => rows.get(g).length >= 2);
-  // 直系祖先の夫婦ユニットは夫左・妻右で固定（反転対象から除外）
-  const flippable = units.filter(u => u.nodes.length >= 2 && !isDirectAncestorUnit(u));
+  // 直系祖先の夫婦ユニットは夫左・妻右で固定（反転対象から除外）。
+  // ただし複数パートナーのユニットは両側配置のため反転を許す
+  const flippable = units.filter(u => u.nodes.length >= 2 &&
+    !(u.nodes.length === 2 && isDirectAncestorUnit(u)));
   if (units.length >= 4 && (movableRows.length || flippable.length)){
     let seed = 0x9e3779b9;
     const rand = () => { // mulberry32（種固定で決定的）
